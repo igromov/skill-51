@@ -1,0 +1,14 @@
+*
+!*/
+!/.gitignore
+!/*.mjs
+!/package.json
+!/README.md
+!/CHANGELOG.md
+!/lib/*.mjs
+!/web/*.js
+!/web/*.css
+!/web/index.html
+!/test/*.mjs
+!/docs/demo.png
+node_modules/

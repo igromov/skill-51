@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>51-й скилл · OpenCode</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <div class="brand"><b>/51</b> 51-й скилл</div>
+        <span id="mode"></span> <span class="spacer"></span
+        ><span class="local">● &nbsp;Только на этом устройстве</span>
+        <button id="reload" title="Прочитать историю заново">
+          ↻ &nbsp;Обновить
+        </button>
+      </div>
+    </header>
+    <main class="wrap">
+      <section class="top">
+        <div>
+          <h1>Карта скиллов</h1>
+          <div id="coverage"></div>
+        </div>
+        <div class="filters">
+          <div id="period"></div>
+          <button id="projects">Проекты ⌄</button>
+        </div>
+      </section>
+      <div id="progress" role="status">Открываю историю OpenCode…</div>
+      <div id="report" hidden>
+        <div id="note"></div>
+        <div class="atlas">
+          <section class="night">
+            <div class="maphead">
+              <span id="summary"></span><small>РАЗМЕР ≈ ЗАГРУЗКИ</small>
+            </div>
+            <div id="map"></div>
+            <div class="legend">
+              <span>До 7 дней</span><span>8–30 дней</span><span>Давно</span
+              ><span>Без загрузок</span>
+            </div>
+          </section>
+          <section class="catalog">
+            <input
+              type="search"
+              id="search"
+              aria-label="Найти скилл"
+              placeholder="Поиск по скиллам"
+            />
+            <div class="row cap">
+              <span>Скилл</span><span>Загр.</span><span>Чаты</span
+              ><span>Последняя</span>
+            </div>
+            <div id="rows"></div>
+          </section>
+        </div>
+        <section class="find">
+          <h2>Что можно улучшить</h2>
+          <div class="cards" id="cards"></div>
+        </section>
+        <details>
+          <summary>Как посчитано и что осталось за рамками</summary>
+          <div id="details"></div>
+        </details>
+      </div>
+    </main>
+    <dialog>
+      <div class="bar">
+        <button id="back">← Назад</button><span class="spacer"></span
+        ><button id="close" aria-label="Закрыть">✕</button>
+      </div>
+      <article></article>
+    </dialog>
+  </body>
+</html>

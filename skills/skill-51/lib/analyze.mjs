@@ -30,7 +30,14 @@ export function projectsOf(sessions) {
 export function analyze(
   sessions,
   catalog,
-  { days = 0, exclude = [], part = 0, shelf = 0, now = Date.now() } = {},
+  {
+    days = 0,
+    exclude = [],
+    part = 0,
+    shelf = 0,
+    incomplete = false,
+    now = Date.now(),
+  } = {},
 ) {
   const projects = projectsOf(sessions)
   const blocked = new Set(exclude)
@@ -147,6 +154,8 @@ export function analyze(
     k.examples = k.examples.sort(recent).slice(0, 30)
   }
 
+  const audit =
+    !days && !blocked.size && !incomplete && last - first >= 30 * 86400000
   return {
     skills: list,
     loads,
@@ -154,7 +163,7 @@ export function analyze(
     operations,
     failures,
     eligible,
-    sample: sample(turns, list, part, shelf),
+    sample: { ...sample(turns, list, part, shelf), audit },
     first: last ? first : 0,
     last,
     dialogs: active.size,

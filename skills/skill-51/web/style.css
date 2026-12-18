@@ -215,13 +215,16 @@ h3 {
 }
 .list {
   border-right: 1px solid var(--line);
+  max-height: 480px;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 .list button {
   display: block;
   width: 100%;
   text-align: left;
   border: 0;
-  padding: 14px 20px 16px 21px;
+  padding: 11px 20px 12px 21px;
   line-height: 1.35;
   border-radius: 0;
   font-size: 15px;
@@ -551,11 +554,18 @@ pre,
   }
   .coverage {
     font-size: 13px;
-    margin: 12px 0;
+    margin: 8px 0;
   }
   .intro {
-    padding: 13px 15px;
+    padding: 10px 15px;
     gap: 4px 10px;
+  }
+  .intro .link {
+    order: -1;
+  }
+  .intro h2 {
+    order: -2;
+    font-size: 18px;
   }
   .intro small {
     font-size: 12px;
@@ -563,35 +573,12 @@ pre,
   .spread {
     display: block;
   }
-  .list {
-    border: 0;
-    display: flex;
-  }
-  .list button {
-    padding: 10px 7px;
-    text-align: center;
-    flex: 1;
-  }
-  .list button + button {
-    border: 0;
-    border-left: 1px solid var(--line);
-  }
-  .list button[aria-pressed='true'] {
-    box-shadow: inset 0 -3px var(--blue);
-  }
-  .list span {
-    display: none;
-  }
-  .list small {
-    font-size: 12px;
-    margin: 0;
-    font-weight: 600;
-  }
   article,
   .blank {
     padding: 16px;
   }
   article > .row {
+    margin-top: 14px;
     gap: 13px;
   }
   h3 {
@@ -654,5 +641,73 @@ pre,
   #bottom small {
     width: 100%;
     text-align: left;
+  }
+}
+
+.compact-list {
+  display: none;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.pair > div + div {
+  padding-left: 16px;
+  border-left: 1px solid var(--line);
+}
+.pair small,
+.pair strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.pair strong {
+  font-size: 20px;
+  letter-spacing: -0.3px;
+}
+.pair > div:first-child small {
+  color: #884300;
+}
+article > strong {
+  display: block;
+  margin-top: 8px;
+  color: var(--blue);
+}
+article > .pair + p {
+  margin-top: 16px;
+}
+article > p:first-child {
+  margin: 0 0 12px;
+}
+.editor.plan {
+  min-height: 155px;
+}
+@media (max-width: 700px) {
+  .list {
+    display: none;
+  }
+  .compact-list {
+    display: block;
+    text-overflow: ellipsis;
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    padding: 10px;
+    font-weight: 600;
+    color: var(--blue);
+  }
+  .pair {
+    gap: 10px;
+  }
+  .pair > div + div {
+    padding-left: 10px;
+  }
+  .pair strong {
+    font-size: 16px;
+  }
+  .pair small,
+  .pair p {
+    font-size: 12px;
   }
 }

@@ -215,3 +215,99 @@ test('coverage beyond overview and partial synthetic histories', async () => {
       assert.equal(validate(pack(...demoReport(sample)), sample).rejected, 0)
     }
 })
+
+test('audit checks replacement evidence, scope, coverage, duplicate copies and usage', async () => {
+  const make = await scan({ mode: 'demo' })
+  const r = make({})
+  const { catalog, examples } = r.sample
+  const candidate = demoReport(r.sample).find((x) => x.kind === 'retire')
+  assert.ok(candidate)
+  const selection = [...catalog, ...examples]
+  const { prompt, data } = prepare(r, selection)
+  assert.ok(!prompt.includes('Максимум три'))
+  assert.equal(validate(pack(candidate), data).findings[0].target, 'review')
+  for (const filters of [{ days: 7 }, { days: 90 }, { exclude: [0] }]) {
+    const sub = make(filters)
+    assert.equal(sub.sample.audit, false)
+    assert.ok(!demoReport(sub.sample).some((f) => f.kind === 'retire'))
+  }
+  assert.throws(() => validate(pack(candidate), { ...data, audit: false }))
+  const [id, alt] = candidate.skills
+  for (const patch of [
+    { blocked: true },
+    { loads: 1 },
+    { dialogs: 1 },
+    { errors: 1 },
+    { project: 'P999' },
+  ]) {
+    assert.throws(() =>
+      validate(pack(candidate), {
+        ...data,
+        catalog: catalog.map((x) => (x.id === id ? { ...x, ...patch } : x)),
+      }),
+    )
+  }
+  for (const skills of [[alt, id], [id, id], [id, 'S999'], [id]]) {
+    assert.throws(() => validate(pack({ ...candidate, skills }), data))
+  }
+  assert.throws(() =>
+    validate(pack(candidate), {
+      ...data,
+      examples: data.examples.map((x) => ({ ...x, calls: [[alt, 'error']] })),
+    }),
+  )
+  const removed = prepare(
+    r,
+    selection.filter((e) => e.id !== alt),
+  )
+  assert.throws(() => validate(pack(candidate), removed.data))
+})
+test('unlimited distinct recommendations, append to loaded skill before scaffolding a new one', async () => {
+  const r = (await scan({ mode: 'demo' }))({})
+  const findings = demoReport(r.sample)
+  const extend = findings.find((f) => f.target === 'append')
+  const retired = findings.find((f) => f.kind === 'retire')
+  const extra = { ...extend, skills: retired.skills.slice(0, 1) }
+  const output = validate(pack(...findings.reverse(), extra), r.sample)
+  assert.equal(output.findings.length, 4)
+  assert.equal(output.rejected, 1)
+  assert.equal(output.findings[0].kind, 'retire')
+  assert.equal(output.findings[1].target, 'description')
+  const standalone = {
+    ...extend,
+    target: 'SKILL.md',
+    skills: [],
+    draft:
+      '---\nname: form-review\ndescription: Check forms against approved designs.\n---\n' +
+      extend.draft,
+  }
+  assert.throws(() => validate(pack(standalone), r.sample))
+  assert.throws(() => validate(pack({ ...extend, skills: [] }), r.sample))
+  assert.throws(() =>
+    validate(pack({ ...extend, draft: standalone.draft }), r.sample),
+  )
+  assert.equal(
+    validate(pack(standalone), { ...r.sample, catalog: [] }).findings.length,
+    1,
+  )
+})
+
+test('corrections may cite several adjacent pairs but not orphaned messages', async () => {
+  const { sample } = (await scan({ mode: 'demo' }))({})
+  const pair = demoReport(sample).find((x) => x.kind === 'correction')
+  const others = sample.examples.filter(
+    (e) => e.order === 2 && !pair.ids.includes(e.id),
+  )
+  const reply = others[0]
+  const ask = sample.examples.find(
+    (e) => e.chat === reply.chat && e.order === 1,
+  )
+  const combined = { ...pair, ids: [...pair.ids, ask.id, reply.id] }
+  assert.equal(validate(pack(combined), sample).findings.length, 1)
+  assert.throws(() =>
+    validate(pack({ ...pair, ids: [...pair.ids, reply.id] }), sample),
+  )
+  assert.throws(() =>
+    validate(pack({ ...pair, ids: [pair.ids[0], reply.id] }), sample),
+  )
+})

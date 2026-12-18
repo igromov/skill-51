@@ -187,7 +187,7 @@ export function* demo(now = Date.now()) {
     yield make(t, i + 0.1, projects[i % 3])
 }
 
-export function demoReport({ examples, catalog }) {
+export function demoReport({ examples, catalog, audit }) {
   const result = []
   function ids(pattern, max = 3) {
     return examples
@@ -195,21 +195,39 @@ export function demoReport({ examples, catalog }) {
       .slice(0, max)
       .map((e) => e.id)
   }
+  const api = catalog.find(
+    (k) => k.text.startsWith('Проверка контракта') && k.loads,
+  )
+  const duplicate = catalog.find(
+    (k) => k.text.startsWith('Проверка контракта') && !k.loads,
+  )
+  const apiRows = examples
+    .filter((e) => e.calls.some(([id]) => id === api?.id))
+    .slice(0, 3)
+  if (audit && api && duplicate && apiRows.length >= 2)
+    result.push({
+      kind: 'retire',
+      title: 'Два скилла описывают одну проверку API',
+      why: 'Оба описания охватывают контракт API, схему ответа и обязательные поля. В диалогах загружался только один скилл. Перед удалением второго стоит проверить, нет ли в нём особых правил OpenAPI.',
+      ids: apiRows.map((e) => e.id),
+      skills: [duplicate.id, api.id],
+      target: 'review',
+      draft:
+        'Сравните правила проверки обязательных полей, вложенных объектов и версий OpenAPI. Проверьте ссылки на оба скилла в командах и правилах проекта. Если уникальных проверок нет, временно отключите дубликат и повторите проверку на знакомом контракте. Сохраните копию для отката.',
+    })
+  const ref = catalog.find((k) => k.text.startsWith('Тест-кейсы'))?.id
   const workflow = ids(/по экранам|сопоставь экраны/)
-  if (workflow.length >= 2)
+  if (ref && workflow.length >= 2)
     result.push({
       kind: 'workflow',
       title: 'Перед тестами вы просите сверить макет с требованиями',
-      why: 'В нескольких диалогах вы отдельно просите найти расхождения по экранам. Можно вынести этот шаг в скилл, который перед подготовкой тестов соберёт таблицу спорных мест.',
+      why: 'В нескольких диалогах вы отдельно просите найти расхождения по экранам. В этих диалогах уже загружался test-design. Добавьте сверку в него как первый шаг, когда доступны оба источника.',
       ids: workflow,
-      skills: [],
-      target: 'SKILL.md',
+      skills: [ref],
+      target: 'append',
       draft: [
-        '---',
-        'name: screen-spec-check',
-        'description: Сверка требований с макетом перед подготовкой тестов для экранов приложения.',
-        '---',
-        '',
+        '## Сверка экранов перед подготовкой тестов',
+        'Если есть требования и макет, сначала проверь их согласованность.',
         '## Входные данные',
         'Требования, макеты и перечень экранов. Если источника нет, уточни, где его взять.',
         '',
@@ -238,7 +256,6 @@ export function demoReport({ examples, catalog }) {
         'При интеграционной проверке используй согласованный стенд. Если он недоступен, отметь проверку как невыполненную и укажи причину. Результат теста с заглушкой опиши отдельно.',
     })
   const missed = ids(/лимит.*(перевод|сняти|карты)|грани.*лимит/)
-  const ref = catalog.find((k) => k.text.startsWith('Тест-кейсы'))?.id
   if (ref && missed.length >= 2)
     result.push({
       kind: 'missed',

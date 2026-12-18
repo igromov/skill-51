@@ -73,5 +73,12 @@ export async function scan(
     stats.notes.push('Не удалось прочитать диалогов: ' + stats.skipped)
   progress('Группирую события и запросы')
   await tick()
-  return (filters) => ({ ...analyze(sessions, skills, filters), stats, mode })
+  return (filters) => ({
+    ...analyze(sessions, skills, {
+      ...filters,
+      incomplete: !!(stats.skipped || stats.notes.length),
+    }),
+    stats,
+    mode,
+  })
 }

@@ -98,10 +98,9 @@ export function serve(options) {
         const report = (await cache)({ days, exclude, part, shelf })
         report.version = randomBytes(12).toString('hex')
         if (report.mode === 'demo') {
-          const { examples, catalog } = report.sample
           report.findings = validate(
             JSON.stringify({ findings: demoReport(report.sample) }),
-            { examples, catalog },
+            report.sample,
           ).findings
         }
         current = report

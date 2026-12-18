@@ -217,7 +217,7 @@ export async function connect(signal, env = process.env) {
       let total = 0
       for await (const part of res.body) {
         total += part.length
-        if (total > (body ? 128000 : 16000000)) throw Error('large')
+        if (total > (body ? 512000 : 16000000)) throw Error('large')
         bytes.push(part)
       }
       const json = JSON.parse(Buffer.concat(bytes).toString())

@@ -62,6 +62,7 @@ let r,
   preview,
   version
 const names = {
+  retire: 'Кандидат на удаление',
   workflow: 'Повторяющийся процесс',
   correction: 'Повторная правка',
   failure: 'Сбои инструментов',
@@ -69,6 +70,8 @@ const names = {
   overlap: 'Пересечение скиллов',
 }
 const actions = {
+  review: 'Проверить замену',
+  append: 'Открыть дополнение',
   'SKILL.md': 'Открыть SKILL.md',
   'AGENTS.md': 'Открыть правило',
   description: 'Изменить описание',
@@ -261,11 +264,16 @@ function project(e) {
   return r.projects[+e.project.slice(1) - 1]?.label
 }
 function details(e) {
+  const calls = new Map()
+  for (const [id, event] of e.calls) {
+    const text = name(id) + ' · ' + events[event]
+    calls.set(text, (calls.get(text) || 0) + 1)
+  }
   return [
     e.id,
     project(e),
     date(e.at),
-    ...e.calls.map(([id, event]) => name(id) + ' · ' + events[event]),
+    ...[...calls].map(([label, n]) => (n === 1 ? label : label + ' × ' + n)),
     ...Object.entries(e.tools).map(
       ([k, [n, x]]) => k + ' × ' + n + (x ? ' · ошибок ' + x : ''),
     ),
@@ -275,6 +283,27 @@ function quote(meta, text) {
   const q = el('div', null, 'quote')
   q.append(el('small', meta), el('p', text || 'Текст запроса недоступен'))
   return q
+}
+function caption(f) {
+  return f.kind === 'retire'
+    ? 'Кандидат на удаление · ' + name(f.skills[0])
+    : f.target === 'append'
+      ? 'Дополнить ' + name(f.skills[0])
+      : names[f.kind]
+}
+function pair(f) {
+  const panel = el('div', null, 'pair')
+  for (const [index, id] of f.skills.entries()) {
+    const k = resultData().find((x) => x.id === id)
+    const col = el('div')
+    col.append(
+      el('small', index ? 'Возможная замена' : 'Кандидат на удаление'),
+      el('strong', name(id)),
+      note('Загрузки ' + k.loads + ' · Диалоги ' + k.dialogs),
+    )
+    panel.append(col)
+  }
+  return panel
 }
 function sources(f) {
   const rows = f.ids.map((id) => resultData().find((x) => x.id === id))
@@ -303,22 +332,45 @@ function draft(f) {
     f.edited = area.value
   }
   const filename =
-    f.target === 'check'
-      ? 'Проверка.txt'
-      : f.target === 'description'
-        ? 'description.txt'
-        : f.target
+    f.target === 'review'
+      ? 'Проверка замены.txt'
+      : f.target === 'append'
+        ? 'Дополнение.md'
+        : f.target === 'check'
+          ? 'Проверка.txt'
+          : f.target === 'description'
+            ? 'description.txt'
+            : f.target
   const status = el('small', '')
   status.setAttribute('role', 'status')
   show(
-    f.target === 'description' ? 'Описание · ' + name(f.skills[0]) : filename,
+    f.target === 'review'
+      ? 'Проверка перед удалением'
+      : f.target === 'append'
+        ? 'Дополнить ' + name(f.skills[0])
+        : f.target === 'description'
+          ? 'Описание · ' + name(f.skills[0])
+          : filename,
     el('h3', f.title),
     note(
-      'Проверьте текст перед использованием. Ничего не устанавливается и не выполняется.',
+      f.kind === 'retire'
+        ? 'Сравните оба скилла вручную. Отчёт не изменяет и не удаляет файлы.'
+        : f.target === 'append'
+          ? 'Это фрагмент для добавления в существующий SKILL.md. Проверьте его и сохраните остальные инструкции.'
+          : 'Проверьте текст перед использованием. Ничего не устанавливается и не выполняется.',
     ),
     area,
   )
-  if (f.skills.length)
+  if (f.kind === 'retire') {
+    area.before(
+      pair(f),
+      ...f.skills.map((id) =>
+        quote(name(id), resultData().find((e) => e.id === id).text),
+      ),
+      el('h3', 'План проверки'),
+    )
+    area.classList.add('plan')
+  } else if (f.skills.length)
     area.before(
       quote(
         'Исходное описание',
@@ -354,12 +406,22 @@ function renderReport() {
     demo = r.mode === 'demo'
   box.replaceChildren()
   const intro = row(
-    el('h2', 'Разбор работы'),
+    el(
+      'h2',
+      'Ревизия скиллов' + (findings.length ? ' · ' + findings.length : ''),
+    ),
     el('small', result || 'Локально до отправки'),
   )
   intro.classList.add('intro')
   if (!demo && result)
     intro.append(button('Новый анализ', () => review(), 'link'))
+  if (
+    result &&
+    !findings.some((f) => f.kind === 'retire') &&
+    r.sample.audit &&
+    findings.length
+  )
+    intro.append(el('small', 'В выборке нет подтверждённой замены'))
   box.append(intro)
   if (!findings.length) {
     const area = el('div', null, 'blank')
@@ -370,7 +432,7 @@ function renderReport() {
         ? 'В выборке нет диалогов'
         : !enough
           ? 'Пока мало подходящих запросов'
-          : 'Где приходится повторять работу?'
+          : 'Какие скиллы можно убрать или доработать?'
     area.append(el('h3', title))
     area.append(
       note(
@@ -380,9 +442,15 @@ function renderReport() {
             ? 'Смените период или проверьте источник данных.'
             : !enough
               ? 'Нужны хотя бы два коротких запроса без кода и чувствительных данных. По небольшой истории рано судить о пользе скилла.'
-              : 'OpenCode сопоставит просьбы, правки и ошибки инструментов. Перед отправкой вы выберете модель и проверите каждый фрагмент.',
+              : 'OpenCode сравнит описания и реальные загрузки. Сначала проверит дубликаты, затем предложит, что улучшить в уже установленных скиллах. Вы сами выбираете модель и фрагменты.',
       ),
     )
+    if (!r.sample.audit && enough && !demo)
+      area.append(
+        note(
+          'Для проверки на удаление нужны все проекты и период «Всё время» с охватом хотя бы 30 дней без ошибок чтения.',
+        ),
+      )
     if (!demo && enough && !result)
       area.append(button('Проверить выборку для ИИ', () => review(), 'primary'))
     box.append(area)
@@ -392,6 +460,7 @@ function renderReport() {
     detail = el('article')
   function choose(i) {
     current = i
+    selectFinding.value = String(i)
     for (const [j, b] of [...list.children].entries())
       b.setAttribute('aria-pressed', String(i === j))
     const f = findings[i],
@@ -402,7 +471,10 @@ function renderReport() {
       'link',
     )
     detail.replaceChildren(
-      el('h3', f.title),
+      ...(f.kind === 'retire' ? [pair(f)] : [el('h3', f.title)]),
+      ...(f.target === 'append'
+        ? [el('strong', 'Дополнение для ' + name(f.skills[0]))]
+        : []),
       el('p', f.why),
       quote(details(e), e.text),
       row(
@@ -413,15 +485,25 @@ function renderReport() {
   }
   findings.forEach((f, i) => {
     const b = button(null, () => choose(i))
-    b.setAttribute('aria-label', names[f.kind] + '. ' + f.title)
-    b.append(el('small', names[f.kind]), el('span', f.title))
+    b.setAttribute('aria-label', caption(f) + '. ' + f.title)
+    b.append(el('small', caption(f)), el('span', f.title))
     list.append(b)
   })
   const spread = el('div', null, 'spread')
-  spread.append(list, detail)
+  const selectFinding = select(
+    'Выводы отчёта',
+    findings.map((f, i) => [
+      i,
+      i + 1 + ' / ' + findings.length + ' · ' + caption(f),
+    ]),
+    0,
+    (id) => choose(+id),
+  )
+  selectFinding.className = 'compact-list'
+  spread.append(list, selectFinding, detail)
   if (findings.length === 1) {
     box.append(detail)
-    intro.firstChild.textContent = names[findings[0].kind]
+    intro.firstChild.textContent = caption(findings[0])
   } else box.append(spread)
   choose(current)
 }

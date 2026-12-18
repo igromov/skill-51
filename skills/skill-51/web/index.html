@@ -19,27 +19,11 @@
         <div class="filters row">
           <div id="period" aria-label="Период" role="group"></div>
           <button id="projects">Проекты</button>
-          <button
-            id="refresh"
-            title="Перечитать историю"
-            aria-label="Перечитать историю"
-          >
-            <svg
-              width="17"
-              height="17"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <path d="M20 10a8.5 8.5 0 1 0-1.6 7M20 4v6h-6" />
-            </svg>
-          </button>
         </div>
       </div>
     </header>
     <main class="wrap">
-      <p id="progress" role="status">Читаю локальную историю…</p>
+      <p id="progress" role="status">Открываю отчёт…</p>
       <div id="content" hidden>
         <div class="coverage row">
           <div id="stats"></div>
@@ -66,15 +50,14 @@
                 <th>Название</th>
                 <th>Загрузки</th>
                 <th>Диалоги</th>
-                <th class="wide">Ошибки</th>
-                <th>Последняя<span class="wide"> загрузка</span></th>
+                <th>Ошибки</th>
+                <th>Последняя загрузка</th>
                 <th aria-label="Открыть"></th>
               </tr>
             </thead>
             <tbody></tbody>
           </table>
           <p id="empty" hidden></p>
-          <div id="pager" class="row"></div>
         </section>
       </div>
     </main>

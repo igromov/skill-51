@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import {
   mkdtempSync,
@@ -15,13 +15,12 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
-import { serve } from '../skills/skill-51/start.mjs'
 
 test(
-  'OpenCode v2 stateless generation and saved credential on localhost',
+  '/51 in OpenCode v2: saved credential, session model, isolated generation, browser handoff',
   { skip: process.env.TEST_OPENCODE !== '1', timeout: 65000 },
   async (t) => {
-    const root = mkdtempSync(join(tmpdir(), 'skill51-check-'))
+    const root = mkdtempSync(join(tmpdir(), 'skill 51 check '))
     const dir = join(root, 'config', 'opencode')
     mkdirSync(dir, { recursive: true })
     const key = 'synthetic-key-for-loopback'
@@ -49,10 +48,40 @@ test(
           },
         ],
       }
-      for (const [delta, finish_reason] of [
-        [{ role: 'assistant', content: JSON.stringify(result) }, null],
-        [{}, 'stop'],
-      ])
+      const msg = requests.at(-1).body.messages.at(-1)
+      const marker =
+        msg.role === 'user' &&
+        typeof msg.content === 'string' &&
+        msg.content.match(/^skill-51:session:([a-f0-9]{24})/)
+      const call = marker && {
+        index: 0,
+        id: 'call_51',
+        type: 'function',
+        function: {
+          name: 'shell',
+          arguments: JSON.stringify({
+            command: msg.content.split('\n')[1],
+            description: 'Анализирую скиллы',
+            timeout: 360000,
+          }),
+        },
+      }
+      for (const [delta, finish_reason] of call
+        ? [
+            [
+              {
+                role: 'assistant',
+                content: 'Анализирую скиллы…',
+                tool_calls: [call],
+              },
+              null,
+            ],
+            [{}, 'tool_calls'],
+          ]
+        : [
+            [{ role: 'assistant', content: JSON.stringify(result) }, null],
+            [{}, 'stop'],
+          ])
         res.write(
           'data: ' +
             JSON.stringify({
@@ -79,6 +108,7 @@ test(
       })
     })
     const cfg = {
+      permissions: [{ action: '*', resource: '*', effect: 'allow' }],
       providers: {
         corp: {
           name: 'Example',
@@ -124,6 +154,29 @@ test(
       OPENCODE_DISABLE_PROJECT_CONFIG: '1',
       OPENCODE_SERVER_PASSWORD: 'local-test-only',
     }
+    const install = spawnSync(process.execPath, ['install.mjs'], {
+      env,
+      encoding: 'utf8',
+    })
+    assert.equal(install.status, 0, install.stderr)
+    const start = join(dir, 'skills/skill-51/start.mjs')
+    const source = readFileSync(start, 'utf8')
+    // Observe the browser handoff in this disposable installation, without opening a window.
+    writeFileSync(
+      start,
+      source.replace(
+        /function openBrowser.*?function background/s,
+        `async function openBrowser(url){
+      const u=new URL(url)
+      const res=await fetch(u.origin+'/scan',{method:'POST',headers:{'X-Key':u.hash.slice(1)},body:JSON.stringify({days:0,exclude:[]})})
+      const {report}=JSON.parse(await res.text())
+      const fs=await import('node:fs')
+      fs.writeFileSync(new URL('./handoff.json',import.meta.url),JSON.stringify({model:report.model,count:report.findings.length,error:report.error}))
+      return false
+    }
+    function background`,
+      ),
+    )
     const boot = spawn(
       'opencode',
       [
@@ -178,102 +231,88 @@ test(
       await delay(200)
     }
     assert.equal((await api('integration/corp/connect/key', { key })).ok, true)
-    const closed = once(boot, 'close')
-    stop()
-    await closed
-    const file = join(root, 'input.json')
-    writeFileSync(
-      file,
-      JSON.stringify(
-        [
-          'Сопоставь макет с требованиями по экрану',
-          'Проверь, где интерфейс отличается от спецификации',
-          'Пропусти эту строку',
-        ].map((text, i) => ({
-          info: { id: 'hidden-' + i, directory: root },
-          messages: [{ type: 'user', text, time_created: 200 + i }],
-        })),
-      ),
-    )
-    const { server, token } = serve({ mode: 'json', file, env })
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    t.after(() => server.close())
-    async function post(url, input) {
-      const res = await fetch(
-        'http://127.0.0.1:' + server.address().port + '/' + url,
-        {
-          method: 'POST',
-          headers: { 'X-Key': token },
-          body: JSON.stringify(input),
-        },
-      )
-      const raw = await res.text()
-      assert.ok(
-        !raw.includes(key) &&
-          !raw.includes('apiKey') &&
-          !raw.includes('baseURL'),
-      )
-      return JSON.parse(raw.trim().split('\n').at(-1))
+    const session = async () => {
+      const res = await api('session', {
+        title: '51',
+        model: { providerID: 'corp', id: 'testmodel', variant: 'low' },
+      })
+      return 'session/' + (await res.json()).data.id
     }
-    const { report } = await post('scan', { days: 0, exclude: [] })
-    const { version } = report
-    const list = await post('models', { version })
-    assert.ok(list.models, list.error)
-    const m = list.models.find((x) => x.providerID === 'corp')
-    assert.equal(m?.suggested, 'xhigh')
-    const selection = report.sample.examples
-      .filter((x) => x.id !== 'E3')
-      .map(({ id, text }) => ({ id, text }))
-    selection[0].text += ' ручная правка'
-    const { prompt, digest } = await post('preview', { version, selection })
-    const input = {
-      version,
-      selection,
-      digest,
-      model: { providerID: 'corp', id: 'testmodel', variant: 'xhigh' },
+    for (const text of [
+      'Сопоставь макет с требованиями по экрану',
+      'Проверь, где интерфейс отличается от спецификации',
+    ]) {
+      const path = await session()
+      assert.ok((await api(path + '/prompt', { text })).ok)
     }
-    assert.ok((await post('run', { ...input, digest: 'stale' })).error)
-    assert.ok(
-      (
-        await post('run', {
-          ...input,
-          model: { ...input.model, variant: 'low' },
-        })
-      ).error,
+    await delay(800)
+    const path = await session()
+    assert.ok((await api(path + '/command', { name: '51', text: '' })).ok)
+    const reportFile = join(dir, 'skills/skill-51/handoff.json')
+    let report
+    for (let i = 0; i < 70; i++) {
+      await delay(200)
+      try {
+        report = JSON.parse(readFileSync(reportFile, 'utf8'))
+        break
+      } catch {}
+    }
+
+    assert.deepEqual(report, { model: 'corp/testmodel#xhigh', count: 1 })
+    await delay(700)
+    const generations = requests.filter(
+      (q) => q.body.reasoning_effort === 'xhigh',
     )
-    assert.equal(requests.length, 0)
-    const out = await post('run', input)
-    assert.ok(out.findings, out.error)
-    assert.equal(out.findings.length, 1)
-    assert.equal(requests.length, 1)
-    const q = requests[0]
+    assert.equal(generations.length, 1)
+    const [q] = generations
     assert.ok(q.matched)
     assert.equal(q.url, '/v1/chat/completions')
     assert.equal(q.body.model, 'testmodel')
-    assert.equal(q.body.reasoning_effort, 'xhigh')
     assert.equal(q.body.tools, undefined)
-    assert.deepEqual(q.body.messages, [{ role: 'user', content: prompt }])
-    assert.ok(
-      prompt.includes('ручная правка') &&
-        !prompt.includes('Пропусти эту') &&
-        !prompt.includes(root),
+    assert.equal(q.body.messages.length, 1)
+    const prompt = q.body.messages[0].content
+    assert.match(prompt, /Сопоставь макет/)
+    assert.doesNotMatch(
+      prompt,
+      /HIDDEN_PROFILE_INSTRUCTION|skill-51:session:|apiKey|baseURL/,
     )
-    assert.ok(!JSON.stringify(q.body).includes('HIDDEN_PROFILE_INSTRUCTION'))
-    await delay(500)
+    assert.ok(!prompt.includes(root) && !prompt.includes(key))
+    const command = requests.find((q) =>
+      q.body.messages.at(-1)?.content?.startsWith?.('skill-51:session:'),
+    )
+    assert.equal(command.body.reasoning_effort, 'low')
+    assert.ok(
+      !command.body.messages
+        .at(-1)
+        .content.includes(root.replaceAll('\\', '/')),
+    )
+
     const db = new DatabaseSync(join(root, 'data/opencode/opencode.db'), {
       readOnly: true,
     })
     try {
-      for (const table of ['session_v2', 'session_message'])
-        assert.equal(db.prepare('select count(*) n from ' + table).get().n, 0)
+      const parts = db
+        .prepare(
+          "select data from session_part where session_id=? and type='tool'",
+        )
+        .all(path.slice(8))
+      const data = JSON.stringify(parts)
+      assert.match(data, /Анализ завершён/)
+      assert.doesNotMatch(
+        data,
+        /127[.]0[.]0[.]1|Сопоставь макет|apiKey|baseURL/,
+      )
+      assert.equal(db.prepare('select count(*) n from session_v2').get().n, 3)
     } finally {
       db.close()
     }
     const logs = join(root, 'data/opencode/log')
     for (const name of readdirSync(logs))
       assert.ok(
-        !readFileSync(join(logs, name), 'utf8').includes('ручная правка'),
+        !readFileSync(join(logs, name), 'utf8').includes(
+          'Ты проводишь ревизию набора скиллов',
+        ),
       )
+    stop()
   },
 )

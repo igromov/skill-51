@@ -33,8 +33,6 @@ export function analyze(
   {
     days = 0,
     exclude = [],
-    part = 0,
-    shelf = 0,
     incomplete = false,
     now = Date.now(),
   } = {},
@@ -163,7 +161,7 @@ export function analyze(
     operations,
     failures,
     eligible,
-    sample: { ...sample(turns, list, part, shelf), audit },
+    sample: { ...sample(turns, list), audit },
     first: last ? first : 0,
     last,
     dialogs: active.size,

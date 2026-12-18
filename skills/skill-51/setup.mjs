@@ -15,7 +15,7 @@ const managed = join(config, 'skills', 'skill-51')
 const canonical = join(home, '.agents', 'skills', 'skill-51')
 const command = join(config, 'commands', '51.md')
 const receipt = '.skill-51.sha256'
-const files = [
+const v4Files = [
   'SKILL.md',
   'setup.mjs',
   'start.mjs',
@@ -30,7 +30,8 @@ const files = [
   'lib/report.mjs',
   'web/style.css',
 ]
-const previousFiles = files.map((f) =>
+const files = [...v4Files, 'lib/revision.mjs']
+const previousFiles = v4Files.map((f) =>
   f === 'lib/opencode.mjs'
     ? 'web/draft.js'
     : f === 'lib/report.mjs'
@@ -72,7 +73,7 @@ function shellPath(raw) {
     fail('Для /51 нужен путь без специальных символов оболочки.')
   return '"' + value + '"'
 }
-function commandBody(target) {
+function oldCommandBody(target) {
   const flag = process.execArgv.includes('--experimental-sqlite')
     ? ' --experimental-sqlite'
     : ''
@@ -83,6 +84,23 @@ function commandBody(target) {
     launch +
     '\x60\nОтветь одной строкой о запуске. Не читай историю, настройки или файлы и не запускай другие инструменты.\n'
   )
+}
+
+function commandBody(target) {
+  const flag = process.execArgv.includes('--experimental-sqlite')
+    ? ' --experimental-sqlite'
+    : ''
+  const launch = 'node' + flag + ' ' + shellPath(join(target, 'start.mjs'))
+  return [
+    '---',
+    'description: Анализ скиллов · фрагменты истории отправятся модели чата',
+    'subagent: false',
+    '---',
+    '!\x60' + launch + ' --ticket\x60',
+    'Пользователь запустил /51. Сообщи «Анализирую скиллы…». Затем один раз вызови инструмент оболочки с таймаутом 360000 мс, дождись результата. Скопируй без изменений строку node с параметром --session.',
+    'Не добавляй параметры и не запускай другие инструменты. Не читай историю, настройки или отчёт. Передай только итоговый статус, включая ошибку, если она была. Не повторяй запуск.',
+    '',
+  ].join('\n')
 }
 
 // Recognise only the exact 0.1.0 generated pair, apart from the two absolute paths.
@@ -127,7 +145,12 @@ function apply(mode) {
   const previous = stat(command) ? read(command) : null
   const expected = commandBody(target)
   const oldShortcut =
-    previous === expected.replace('локальный отчёт', 'локальную карту скиллов')
+    previous === oldCommandBody(target) ||
+    previous ===
+      oldCommandBody(target).replace(
+        'локальный отчёт',
+        'локальную карту скиллов',
+      )
   const owned = target === managed && exists && !!stat(join(target, receipt))
   const legacy =
     target === managed &&
@@ -153,7 +176,11 @@ function apply(mode) {
   if (owned || legacy) {
     if (stat(target).isSymbolicLink())
       fail('Управляемая папка заменена ссылкой.')
-    const inventory = stat(join(target, 'web/match.js')) ? previousFiles : files
+    const inventory = stat(join(target, 'web/match.js'))
+      ? previousFiles
+      : stat(join(target, 'lib/revision.mjs'))
+        ? files
+        : v4Files
     verifyInventory(target, legacy ? ['SKILL.md'] : [...inventory, receipt])
     if (
       owned &&
@@ -172,7 +199,7 @@ function apply(mode) {
         'Уже есть другая версия skill-51. Обновите её исходным установщиком.',
       )
   }
-  const outdated = owned && !!stat(join(target, 'web/match.js'))
+  const outdated = owned && !stat(join(target, 'lib/revision.mjs'))
   if (outdated && !remove && mode !== 'install')
     fail('Сначала обновите скилл через установщик.')
   if (check) {

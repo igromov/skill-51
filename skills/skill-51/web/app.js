@@ -31,13 +31,10 @@ function show(title, ...nodes) {
   if (!modal.open) modal.showModal()
   else $('#close').focus()
 }
-let pending
 function close() {
-  pending?.abort()
   modal.close()
 }
 $('#close').onclick = close
-modal.oncancel = () => pending?.abort()
 const date = (n) =>
   n
     ? new Date(n).toLocaleDateString('ru-RU', {
@@ -52,15 +49,9 @@ const count = (n) => n.toLocaleString('ru-RU')
 let r,
   days = 0,
   exclude = [],
-  page = 0,
   current = 0,
-  findings = [],
-  result,
-  selection,
-  model,
-  models = [],
-  preview,
-  version
+  findings = []
+const edits = new Map()
 const names = {
   retire: 'Кандидат на удаление',
   workflow: 'Повторяющийся процесс',
@@ -84,14 +75,13 @@ const events = {
   error: 'ошибка',
   pending: 'не завершено',
 }
-async function post(route, payload, onEvent = () => {}, signal) {
+async function post(payload) {
   let res
   try {
-    res = await fetch('/' + route, {
+    res = await fetch('/scan', {
       method: 'POST',
       headers: { 'X-Key': key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version, ...payload }),
-      signal,
+      body: JSON.stringify(payload),
     })
   } catch {
     throw Error('Нет соединения с локальным отчётом. Перезапустите его.')
@@ -106,7 +96,6 @@ async function post(route, payload, onEvent = () => {}, signal) {
     for (const line of lines) {
       last = JSON.parse(line)
       if (last.error) throw Error(last.error)
-      if (last.phase) onEvent(last)
     }
   }
   if (!last || last.phase) throw Error('Запрос прерван.')
@@ -121,7 +110,7 @@ for (const d of [7, 30, 90, 0]) {
   b.dataset.value = d
   period.append(b)
 }
-$('#refresh').onclick = () => scan(true)
+
 $('#projects').onclick = () => {
   const boxes = r.projects.map((p) => {
     const b = el('input')
@@ -134,7 +123,7 @@ $('#projects').onclick = () => {
   show(
     'Проекты',
     note(
-      'Отметьте проекты для отчёта. Фильтры действуют после локального чтения. Смена фильтров сбросит выводы и правки.',
+      'Фильтр меняет только статистику. Вернитесь ко всем проектам и периоду «Всё время», чтобы снова увидеть выводы.',
     ),
     ...boxes,
   )
@@ -178,6 +167,13 @@ $('#info').onclick = () =>
         r.failures +
         '. Длительность и причины по этим числам определить нельзя.',
     ),
+    ...(r.coverage
+      ? [
+          note(
+            'Для анализа выбраны фрагменты из разных диалогов, в том числе соседние реплики и запросы с ошибками. Часть описаний и примеров могла не пройти фильтр или не поместиться в контекст. Смена фильтров не запускает повторный анализ.',
+          ),
+        ]
+      : []),
     note(
       'Каталог отражает текущее состояние диска. Ноль загрузок за выбранный период не означает, что скилл бесполезен. Отчёт хранится в памяти и закрывается после 30 минут без запросов.',
     ),
@@ -199,30 +195,17 @@ function coverage() {
       ].join('   ·   ')
     : 'История пуста'
 }
-async function scan(refresh = false, part = 0, shelf = 0) {
-  if (refresh) exclude = []
+async function scan() {
   $('#content').hidden = true
   const progress = $('#progress')
   progress.hidden = false
-  progress.textContent = 'Читаю историю…'
+  progress.textContent = 'Открываю отчёт…'
   const controls = document.querySelectorAll('header button')
   controls.forEach((b) => (b.disabled = true))
   for (const b of period.children)
     b.setAttribute('aria-pressed', String(+b.dataset.value === days))
   try {
-    r = (
-      await post('scan', { days, exclude, refresh, part, shelf }, (e) => {
-        progress.textContent =
-          e.phase +
-          ' · Диалоги ' +
-          e.read +
-          ' · Загрузки ' +
-          e.loads +
-          '   ' +
-          e.first.map(([k, n]) => k + ' ' + n).join('   ')
-      })
-    ).report
-    version = r.version
+    r = (await post({ days, exclude })).report
     const demo = r.mode === 'demo'
     $('#label').textContent = demo
       ? 'Демо · вымышленные данные'
@@ -236,16 +219,15 @@ async function scan(refresh = false, part = 0, shelf = 0) {
     $('#projects').textContent = exclude.length
       ? 'Проекты (' + (r.projects.length - exclude.length) + ')'
       : 'Проекты'
+    if (!r.filtered && !r.sample.audit && r.dialogs)
+      r.stats.notes.push(
+        'Проверка на удаление требует полной истории минимум за 30 дней.',
+      )
     $('#notes').hidden = !r.stats.notes.length
     $('#notes').textContent = r.stats.notes.join(' ')
-    selection = [...r.sample.examples, ...r.sample.catalog].map(
-      ({ id, text }) => ({ id, text, checked: true }),
-    )
-    preview = null
     current = 0
     findings = r.findings || []
-    result = demo ? 'Пример отчёта · без запроса к модели' : null
-    page = 0
+    for (const f of findings) f.edited = edits.get(f.draft)
     renderReport()
     table()
     progress.hidden = true
@@ -320,15 +302,14 @@ function sources(f) {
   )
   bottom.append(button(actions[f.target], () => draft(f), 'primary'))
 }
-let sent
-const resultData = () =>
-  r.mode === 'demo' ? [...r.sample.examples, ...r.sample.catalog] : sent
+const resultData = () => [...r.sample.examples, ...r.sample.catalog]
 function draft(f) {
   const area = el('textarea')
   area.value = f.edited ?? f.draft
   area.className = 'editor'
   area.setAttribute('aria-label', 'Текст для проверки')
   area.oninput = () => {
+    edits.set(f.draft, area.value)
     f.edited = area.value
   }
   const filename =
@@ -405,54 +386,76 @@ function renderReport() {
   const box = $('#report'),
     demo = r.mode === 'demo'
   box.replaceChildren()
+  if (r.filtered) {
+    box.append(
+      row(
+        note('Фильтры применены к статистике.'),
+        button(
+          'Вернуться к полному отчёту',
+          () => {
+            days = 0
+            exclude = []
+            scan()
+          },
+          'link',
+        ),
+      ),
+    )
+    box.firstChild.classList.add('intro')
+    return
+  }
+  const label = demo
+    ? 'Пример · без запроса к модели'
+    : r.model
+      ? r.model +
+        (r.coverage
+          ? ' · Фрагменты ' +
+            r.coverage.examples +
+            ' из ' +
+            r.requests +
+            ' · Описания ' +
+            r.coverage.catalog +
+            ' из ' +
+            r.skills.length
+          : '')
+      : 'Локальная статистика'
   const intro = row(
     el(
       'h2',
       'Ревизия скиллов' + (findings.length ? ' · ' + findings.length : ''),
     ),
-    el('small', result || 'Локально до отправки'),
+    el('small', label),
   )
   intro.classList.add('intro')
-  if (!demo && result)
-    intro.append(button('Новый анализ', () => review(), 'link'))
-  if (
-    result &&
-    !findings.some((f) => f.kind === 'retire') &&
-    r.sample.audit &&
-    findings.length
-  )
-    intro.append(el('small', 'В выборке нет подтверждённой замены'))
   box.append(intro)
+  if (r.rejected)
+    box.append(
+      note('Отклонено при проверке оснований и формата: ' + r.rejected),
+    )
   if (!findings.length) {
     const area = el('div', null, 'blank')
-    const enough = r.eligible >= 2
-    const title = result
-      ? 'В этой выборке нет подтверждённых выводов'
+    const title = r.error
+      ? 'Анализ не завершён'
       : !r.dialogs
-        ? 'В выборке нет диалогов'
-        : !enough
-          ? 'Пока мало подходящих запросов'
-          : 'Какие скиллы можно убрать или доработать?'
-    area.append(el('h3', title))
+        ? 'В истории нет диалогов'
+        : r.eligible < 2
+          ? 'Мало подходящих запросов'
+          : r.model || demo
+            ? 'Подтверждённых рекомендаций нет'
+            : 'Загрузки за выбранный период'
     area.append(
+      el('h3', title),
       note(
-        result
-          ? 'Попробуйте другой период или проект.'
-          : !r.dialogs
-            ? 'Смените период или проверьте источник данных.'
-            : !enough
-              ? 'Нужны хотя бы два коротких запроса без кода и чувствительных данных. По небольшой истории рано судить о пользе скилла.'
-              : 'OpenCode сравнит описания и реальные загрузки. Сначала проверит дубликаты, затем предложит, что улучшить в уже установленных скиллах. Вы сами выбираете модель и фрагменты.',
+        r.error ||
+          (!r.dialogs
+            ? 'Проверьте источник данных или вернитесь после первых диалогов.'
+            : r.eligible < 2
+              ? 'Нужны хотя бы два коротких запроса без кода и чувствительных данных.'
+              : r.model || demo
+                ? 'В этой выборке недостаточно оснований для изменения скиллов.'
+                : 'Для анализа введите /51 в чате OpenCode.'),
       ),
     )
-    if (!r.sample.audit && enough && !demo)
-      area.append(
-        note(
-          'Для проверки на удаление нужны все проекты и период «Всё время» с охватом хотя бы 30 дней без ошибок чтения.',
-        ),
-      )
-    if (!demo && enough && !result)
-      area.append(button('Проверить выборку для ИИ', () => review(), 'primary'))
     box.append(area)
     return
   }
@@ -460,7 +463,7 @@ function renderReport() {
     detail = el('article')
   function choose(i) {
     current = i
-    selectFinding.value = String(i)
+
     for (const [j, b] of [...list.children].entries())
       b.setAttribute('aria-pressed', String(i === j))
     const f = findings[i],
@@ -490,17 +493,7 @@ function renderReport() {
     list.append(b)
   })
   const spread = el('div', null, 'spread')
-  const selectFinding = select(
-    'Выводы отчёта',
-    findings.map((f, i) => [
-      i,
-      i + 1 + ' / ' + findings.length + ' · ' + caption(f),
-    ]),
-    0,
-    (id) => choose(+id),
-  )
-  selectFinding.className = 'compact-list'
-  spread.append(list, selectFinding, detail)
+  spread.append(list, detail)
   if (findings.length === 1) {
     box.append(detail)
     intro.firstChild.textContent = caption(findings[0])
@@ -558,7 +551,7 @@ function table() {
   const tbody = $('tbody')
   tbody.replaceChildren()
   $('#amount').textContent = list.length
-  for (const k of list.slice(page * 10, page * 10 + 10)) {
+  for (const k of list) {
     const tr = el('tr'),
       first = el('td')
     first.append(button(k.name, () => skill(k), 'skill'))
@@ -566,7 +559,7 @@ function table() {
       first,
       el('td', count(k.count)),
       el('td', count(k.dialogs)),
-      el('td', k.errors || '—', 'wide'),
+      el('td', k.errors || '—'),
       el('td', date(k.last)),
       el('td', '›'),
     )
@@ -579,422 +572,6 @@ function table() {
   $('#empty').textContent = r.skills.length
     ? 'Совпадений нет. Измените поиск или фильтр.'
     : 'Нет данных о скиллах.'
-  const pager = $('#pager')
-  pager.replaceChildren()
-  if (list.length > 10) {
-    const back = button('Назад', () => {
-        page--
-        table()
-      }),
-      next = button('Далее', () => {
-        page++
-        table()
-      })
-    back.disabled = !page
-    next.disabled = (page + 1) * 10 >= list.length
-    pager.append(
-      el('small', page + 1 + ' из ' + Math.ceil(list.length / 10)),
-      back,
-      next,
-    )
-  }
 }
-for (const input of [$('#search'), $('#unused')])
-  input.oninput = () => {
-    page = 0
-    table()
-  }
-
-function select(label, choices, value, change) {
-  const sel = el('select')
-  sel.setAttribute('aria-label', label)
-  for (const [id, title] of choices) sel.add(new Option(title, String(id)))
-  sel.value = String(value)
-  sel.onchange = () => change(sel.value)
-  return sel
-}
-function picked() {
-  return selection
-    .filter((x) => x.checked)
-    .map(({ id, text }) => ({ id, text }))
-}
-function review(tab = 'E') {
-  const { examples, catalog, part, pages, shelf, shelves, available } = r.sample
-  const records = tab === 'E' ? examples : catalog
-  const lines = el('div'),
-    status = el('small')
-  const hint = el('p', null, 'notice')
-  const next = button('К выбору модели', confirm, 'primary')
-  function change() {
-    const n = picked().filter((x) => x.id.startsWith('E')).length
-    status.textContent = 'Запросы ' + n + ' · описания ' + (picked().length - n)
-    const bad = picked().some((x) => x.text.trim().length < 6)
-    next.disabled = n < 2 || bad
-    hint.textContent = bad
-      ? 'Слишком короткий текст. Снимите отметку или дополните.'
-      : n < 2
-        ? 'Отметьте хотя бы два запроса.'
-        : ''
-    hint.hidden = !hint.textContent
-  }
-  const master = el('input')
-  master.type = 'checkbox'
-  const all = el('label', null, 'line')
-  all.append(master, 'Отметить всё на странице')
-  function update() {
-    const inputs = [...lines.querySelectorAll('input')]
-    master.checked = inputs.every((x) => x.checked)
-    master.indeterminate = !master.checked && inputs.some((x) => x.checked)
-    change()
-  }
-  master.onchange = () => {
-    const checked = master.checked
-    for (const b of lines.querySelectorAll('input')) {
-      b.checked = checked
-      b.onchange()
-    }
-  }
-  function swap(a, b) {
-    if (
-      window.confirm(
-        'Сменить выборку? Правки и выводы текущего отчёта будут сброшены.',
-      )
-    ) {
-      close()
-      scan(false, a, b).then(() => {
-        if (!$('#content').hidden) review(tab)
-      })
-    }
-  }
-  const tabs = row(
-    button('Запросы (' + examples.length + ')', () => review('E')),
-    button('Описания (' + catalog.length + ')', () => review('S')),
-  )
-  tabs.children[0].setAttribute('aria-pressed', String(tab === 'E'))
-  tabs.children[1].setAttribute('aria-pressed', String(tab === 'S'))
-  if (!catalog.length) tabs.children[1].disabled = true
-  if (tab === 'E' && pages > 1)
-    tabs.append(
-      select(
-        'Набор запросов',
-        Array.from({ length: pages }, (_, i) => [
-          i,
-          i
-            ? 'По дате · ' +
-              (1 + (i - 1) * 48) +
-              '–' +
-              Math.min(i * 48, r.eligible)
-            : 'Обзор периода',
-        ]),
-        part,
-        (a) => swap(+a, shelf),
-      ),
-    )
-  else if (tab === 'S' && shelves > 1)
-    tabs.append(
-      select(
-        'Страница описаний',
-        Array.from({ length: shelves }, (_, i) => [
-          i,
-          'Описания ' + (i * 24 + 1) + '–' + Math.min(available, (i + 1) * 24),
-        ]),
-        shelf,
-        (b) => swap(part, +b),
-      ),
-    )
-  for (const rec of records) {
-    const item = selection.find((x) => x.id === rec.id)
-    const line = el('div', null, 'snippet')
-    const check = el('input')
-    check.type = 'checkbox'
-    check.checked = item.checked
-    const label = el('label', null, 'line')
-    label.append(
-      check,
-      tab === 'E'
-        ? details(rec)
-        : rec.id +
-            ' / ' +
-            name(rec.id) +
-            ' · загрузки ' +
-            rec.loads +
-            ' · ошибки ' +
-            rec.errors,
-    )
-    const input = el('textarea')
-    input.value = item.text
-    input.rows = 2
-    input.disabled = !item.checked
-    input.maxLength = tab === 'E' ? 360 : 420
-    input.setAttribute('aria-label', 'Текст ' + rec.id)
-    input.oninput = () => {
-      item.text = input.value.trim()
-      change()
-    }
-    check.onchange = () => {
-      item.checked = check.checked
-      input.disabled = !item.checked
-      update()
-    }
-    line.append(label, input)
-    lines.append(line)
-  }
-  show(
-    'Проверка выборки',
-    note($('#stats').textContent),
-    el(
-      'p',
-      'Выберите и отредактируйте тексты. Уберите имена и закрытые сведения. Вместо подписей проектов и скиллов отправим коды. В самом тексте они могут остаться.',
-    ),
-    note(
-      'Доступно запросов: ' +
-        r.eligible +
-        ' из ' +
-        r.requests +
-        '. Описаний: ' +
-        available +
-        ' из ' +
-        r.skills.length +
-        '. Обзор берёт до 48 фрагментов, включая соседние просьбы, ошибки и недавние диалоги. Вкладки позволяют сменить набор.',
-    ),
-    tabs,
-    all,
-    lines,
-  )
-  bottom.append(hint, row(status, next))
-  update()
-}
-function runTask(fn, failed) {
-  const ctrl = new AbortController()
-  pending = ctrl
-  return fn(ctrl.signal)
-    .catch((e) => {
-      if (!ctrl.signal.aborted) failed(e.message)
-    })
-    .finally(() => {
-      if (pending === ctrl) pending = null
-    })
-}
-function confirm() {
-  const status = el('p', 'Проверяю фрагменты…')
-  status.setAttribute('role', 'status')
-  const controls = el('div')
-  const raw = el('details')
-  raw.append(el('summary', 'Полный текст запроса'), el('pre'))
-  const back = button('Изменить', () => {
-    pending?.abort()
-    review()
-  })
-  const submit = button('Отправить в OpenCode', generate, 'primary')
-  const volume = el('small')
-  const error = el('p', null, 'notice')
-  error.hidden = true
-  const reload = button('Загрузить модели', loadModels)
-  function draw() {
-    const index = models.findIndex(
-      (x) => x.id === model?.id && x.providerID === model?.providerID,
-    )
-    const m = models[index]
-    const sel = select(
-      'Модель OpenCode',
-      [
-        [-1, 'Выберите провайдера и модель'],
-        ...models.map((x, i) => [i, x.providerID + '/' + x.id]),
-      ],
-      index,
-      (id) => {
-        const v = models[+id]
-        model = v
-          ? { id: v.id, providerID: v.providerID, variant: v.suggested }
-          : null
-        draw()
-      },
-    )
-    controls.replaceChildren(sel)
-    if (m) {
-      if (m.suggested)
-        controls.append(
-          el(
-            'p',
-            'Запросим #' +
-              m.suggested +
-              ' · ' +
-              (m.level === m.suggested ? '' : m.level + ' · ') +
-              'максимум по каталогу модели.',
-          ),
-        )
-      else if (m.variants.length) {
-        controls.append(
-          note('Уровни нельзя надёжно сравнить. Выберите вариант сами.'),
-          select(
-            'Вариант модели',
-            [['', 'Выберите вариант'], ...m.variants.map((x) => [x, '#' + x])],
-            model.variant || '',
-            (id) => {
-              model.variant = id
-              draw()
-            },
-          ),
-        )
-      } else
-        controls.append(
-          note(
-            'Уровни не объявлены. Запрос будет без варианта, с настройками провайдера.',
-          ),
-        )
-    }
-    submit.disabled =
-      !m ||
-      !preview ||
-      !!(m.variants.length && !m.variants.includes(model.variant))
-  }
-  function loadModels() {
-    status.textContent = 'Читаю каталог OpenCode…'
-    reload.disabled = true
-    submit.disabled = true
-    error.hidden = true
-    runTask(
-      async (signal) => {
-        const data = await post('models', {}, () => {}, signal)
-        if (signal.aborted) return
-        models = data.models
-        model = null
-        status.textContent =
-          'Нет нужной модели? Проверьте /connect и глобальную конфигурацию.'
-        reload.disabled = false
-        reload.textContent = 'Обновить список'
-        draw()
-      },
-      (msg) => {
-        status.textContent = msg
-        reload.disabled = false
-      },
-    )
-  }
-  function generate() {
-    const task = crypto.randomUUID()
-    const cancel = button('Отменить', async () => {
-      cancel.disabled = true
-      const original = pending
-      original?.abort()
-      await post('cancel', { task }).catch(() => {})
-      if (!modal.open || (pending && pending !== original)) return
-      confirm()
-      body.prepend(
-        note(
-          'Ожидание остановлено. Уже принятый запрос может тарифицироваться.',
-        ),
-      )
-    })
-    const phase = el('h3', 'Подключаюсь к OpenCode')
-    phase.setAttribute('role', 'status')
-    const label =
-      model.providerID +
-      '/' +
-      model.id +
-      (model.variant ? '#' + model.variant : '')
-    const duration = note('')
-    show('Анализ', phase, el('p', label), note(volume.textContent), duration)
-    bottom.append(cancel)
-    const start = Date.now()
-    const timer = setInterval(
-      () =>
-        (duration.textContent =
-          'Прошло ' +
-          Math.round((Date.now() - start) / 1000) +
-          ' с · лимит 180 с'),
-      500,
-    )
-    runTask(
-      async (signal) => {
-        const response = await post(
-          'run',
-          { task, selection: picked(), model, digest: preview.digest },
-          (e) => (phase.textContent = e.phase),
-          signal,
-        )
-        if (signal.aborted) return
-        sent = picked().map((item) => ({
-          ...[...r.sample.examples, ...r.sample.catalog].find(
-            (x) => x.id === item.id,
-          ),
-          text: item.text,
-        }))
-        findings = response.findings
-        current = 0
-        result =
-          'Запрошено: ' +
-          label +
-          ' · фрагменты ' +
-          sent.filter((x) => x.chat).length +
-          (response.rejected ? ' · отклонено ' + response.rejected : '')
-        modal.close()
-        renderReport()
-        $('#report').scrollIntoView({ block: 'nearest' })
-      },
-      (msg) => {
-        show(
-          'Анализ не завершён',
-          el('p', msg),
-          note(
-            'Локальные данные сохранены. Повторная отправка может стоить токенов.',
-          ),
-        )
-        bottom.append(
-          row(
-            button('К выборке', () => review()),
-            button('Проверить и повторить', confirm, 'primary'),
-          ),
-        )
-      },
-    ).finally(() => clearInterval(timer))
-  }
-  show(
-    'Запрос в OpenCode',
-    el('h3', 'Один запрос к выбранной модели'),
-    volume,
-    el(
-      'p',
-      'Провайдер получит текст ниже и может хранить его. Запрос расходует токены. OpenCode не создаёт чат. Фактический уровень рассуждения проверить у провайдера нельзя.',
-    ),
-    raw,
-    el('hr'),
-    controls,
-    status,
-    reload,
-    error,
-  )
-  submit.disabled = true
-  reload.disabled = true
-  bottom.append(row(back, submit))
-  preview = null
-  runTask(
-    async (signal) => {
-      preview = await post('preview', { selection: picked() }, () => {}, signal)
-      if (signal.aborted) return
-      raw.lastChild.textContent = preview.prompt
-      volume.textContent =
-        'Фрагменты ' +
-        picked().filter((x) => x.id[0] === 'E').length +
-        ' · описания ' +
-        picked().filter((x) => x.id[0] === 'S').length +
-        ' · символы ' +
-        count(preview.prompt.length)
-      reload.disabled = false
-      status.textContent =
-        'OpenCode может обратиться к сервисам за списком моделей. Текст пока не отправляется.'
-      if (models.length) {
-        draw()
-        status.textContent = 'Проверим доступность ещё раз перед отправкой.'
-        reload.textContent = 'Обновить список'
-      }
-    },
-    (msg) => {
-      status.textContent = msg
-      error.hidden = false
-      error.textContent =
-        'Исключите команды, код, пути и секреты. При большом объёме выберите меньше фрагментов.'
-    },
-  )
-}
+for (const input of [$('#search'), $('#unused')]) input.oninput = table
 scan()

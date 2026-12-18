@@ -38,7 +38,8 @@ export function normalize(info, messages, format) {
   const events = []
   const directory = info.directory || info.location?.directory || ''
   let prompt = '',
-    explicit = []
+    explicit = [],
+    revision = false
   for (const raw of messages) {
     const m = raw.info || raw
     const type = m.role || m.type
@@ -58,6 +59,10 @@ export function normalize(info, messages, format) {
           prompt: prompt.slice(0, 320),
         })
     }
+    if (type === 'user')
+      revision =
+        typeof m.text === 'string' && m.text.startsWith('skill-51:session:')
+    if (revision) continue
     if (type === 'user' && !m.synthetic && !m.ignored) {
       prompt = scrub(
         m.text ??

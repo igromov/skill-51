@@ -14,6 +14,7 @@ import {
 import { scan } from '../skills/skill-51/lib/scan.mjs'
 import { analyze } from '../skills/skill-51/lib/analyze.mjs'
 
+import { revision } from '../skills/skill-51/lib/revision.mjs'
 import { serve } from '../skills/skill-51/start.mjs'
 
 const now = Date.now(),
@@ -196,7 +197,9 @@ test('no guesses from synthetic text, tool outputs or failed attempts', () => {
   )
 })
 test('loopback server requires its key, rejects foreign origins and unknown paths', async (t) => {
-  const { server, token } = serve({ mode: 'demo' })
+  const progress = []
+  const view = await revision({ mode: 'demo' }, (e) => progress.push(e))
+  const { server, token } = serve({ view })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
   const url = 'http://127.0.0.1:' + server.address().port
@@ -207,7 +210,7 @@ test('loopback server requires its key, rejects foreign origins and unknown path
       body: '{"days":0,"exclude":[]}',
     })
   assert.equal((await post({})).status, 403)
-  for (const path of ['/models', '/run'])
+  for (const path of ['/models', '/preview', '/run', '/cancel'])
     assert.equal(
       (
         await fetch(url + path, {
@@ -230,7 +233,8 @@ test('loopback server requires its key, rejects foreign origins and unknown path
     .split('\n')
     .map((s) => JSON.parse(s))
   assert.equal(events.at(-1).report.loads, 135)
-  assert.ok(events.some((e) => e.read === 40 && e.first.length))
+  assert.ok(progress.some((e) => e.read === 40 && e.first.length))
+  assert.equal(events.length, 1)
 })
 test('install twice, refuse collision without changing files', (t) => {
   const dir = temp(t)
@@ -254,7 +258,7 @@ test('install twice, refuse collision without changing files', (t) => {
   assert.equal(install().status, 0)
   assert.equal(install().status, 0)
   const file = join(dir, 'commands', '51.md')
-  assert.match(fs.readFileSync(file, 'utf8'), /--detach/)
+  assert.match(fs.readFileSync(file, 'utf8'), /--ticket/)
   fs.writeFileSync(file, 'custom')
   assert.notEqual(install().status, 0)
   assert.equal(fs.readFileSync(file, 'utf8'), 'custom')

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const levels = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
-const identifier = (x) =>
+export const identifier = (x) =>
   typeof x === 'string' &&
   /^[a-zA-Z0-9][a-zA-Z0-9_.:/@+-]{0,149}$/.test(x) &&
   !/^(sk-|gh[pousr]_|github_pat_)/i.test(x)
@@ -66,7 +66,7 @@ export const errors = {
   unsupported:
     'Нужен OpenCode с поддержкой generate/text и явного выбора модели.',
   model:
-    'Модель или вариант недоступны. Проверьте /connect и обновите список. Другая модель не выбрана.',
+    'Модель или вариант недоступны. Проверьте /connect и модель в чате. Другая модель не выбрана.',
   empty:
     'Нет доступных моделей. Проверьте /connect и глобальную конфигурацию OpenCode.',
   provider:
@@ -74,9 +74,10 @@ export const errors = {
   timeout: 'Время ожидания истекло. Провайдер мог принять запрос.',
   schema:
     'Ответ не прошёл проверку формата или ссылок на примеры. Выводы скрыты.',
-  large: 'Для такого объёма может не хватить контекста. Уменьшите выборку.',
-  stale: 'Выборка изменилась. Откройте просмотр заново.',
-  busy: 'Другой запрос уже выполняется.',
+  large:
+    'Для такого объёма может не хватить контекста. Выберите в чате модель с большим контекстом.',
+  session:
+    'Не удалось подтвердить модель этой сессии. Запустите /51 в локальном OpenCode 2.6.1 с выбранной моделью.',
   invalid:
     'Не удалось подготовить данные. Проверьте текст, количество и размер фрагментов.',
 }
@@ -246,11 +247,9 @@ export async function connect(signal, env = process.env) {
       let list = await catalog()
       for (let i = 0; i < 12; i++) {
         if (
-          wanted
-            ? list.some(
-                (x) => x.providerID === wanted.providerID && x.id === wanted.id,
-              )
-            : list.some((x) => x.providerID !== 'opencode')
+          list.some(
+            (x) => x.providerID === wanted.providerID && x.id === wanted.id,
+          )
         )
           break
         await delay(400, null, { signal })
@@ -259,26 +258,29 @@ export async function connect(signal, env = process.env) {
       if (!list.length) throw Error('empty')
       return list
     }
-    async function generate(model, prompt, onReady) {
+    async function resolveModel(model) {
       const found = (await models(model)).find(
         (x) => x.id === model.id && x.providerID === model.providerID,
       )
-      if (
-        !found ||
-        (found.variants.length
-          ? !found.variants.includes(model.variant)
-          : model.variant !== undefined)
-      )
+      if (!found) throw Error('model')
+      const variant = found.suggested ?? model.variant
+      if (variant !== undefined && !found.variants.includes(variant))
         throw Error('model')
-      if (found.suggested && model.variant !== found.suggested)
-        throw Error('model')
+      return {
+        id: found.id,
+        providerID: found.providerID,
+        variant,
+        context: found.context,
+      }
+    }
+    async function generate(found, prompt, onReady) {
       if (found.context && prompt.length + 1800 > found.context)
         throw Error('large')
       const request = {
         model: {
           providerID: found.providerID,
           id: found.id,
-          variant: model.variant,
+          variant: found.variant,
         },
         prompt,
       }
@@ -296,7 +298,7 @@ export async function connect(signal, env = process.env) {
         }
       }
     }
-    return { models, generate, close }
+    return { resolveModel, generate, close }
   } catch (e) {
     close()
     throw e

@@ -13,24 +13,11 @@ export function safeText(text, max = 360) {
     text,
   )
 }
-export function sample(turns, list, part = 0, shelf = 0) {
+export function sample(turns, list) {
   const ids = new Map(),
     catalog = []
   const available = list.filter((k) => safeText(k.desc, 420))
-  // Keep alternatives visible alongside unused skills on large catalogs.
-  if (available.length > 24) {
-    const used = available.filter((k) => k.count),
-      idle = available.filter((k) => !k.count)
-    available.length = 0
-    for (let i = 0; i < Math.max(used.length, idle.length); i++) {
-      if (used[i]) available.push(used[i])
-      if (idle[i]) available.push(idle[i])
-    }
-  }
-  const shelves = Math.ceil(available.length / 24) || 1
-  shelf %= shelves
-  for (const k of available.slice(shelf * 24)) {
-    if (catalog.length === 24) break
+  for (const k of available) {
     const id = 'S' + (catalog.length + 1)
     ids.set(k.name, id)
     catalog.push({
@@ -65,12 +52,6 @@ export function sample(turns, list, part = 0, shelf = 0) {
     })
     .sort((a, b) => b.priority - a.priority || b.g.at(-1).at - a.g.at(-1).at)
   // Include adjacent requests, and spread the rest over the selected period.
-  const pages =
-    turns.length <= 48 &&
-    blocks.every((b) => b.g.length === groups.get(b.g[0].chat).length)
-      ? 1
-      : Math.ceil(turns.length / 48) + 1
-  part %= pages
   const picked = []
   function pick(rows, limit) {
     if (limit <= 0) return
@@ -87,23 +68,18 @@ export function sample(turns, list, part = 0, shelf = 0) {
     48 - picked.length,
   )
   return {
-    part,
-    pages,
-    shelf,
-    shelves,
     available: available.length,
     catalog,
-    examples: (part
-      ? [...turns].sort((a, b) => b.at - a.at).slice((part - 1) * 48, part * 48)
-      : (pages === 1 ? turns : picked.slice(0, 48)).sort((a, b) => b.at - a.at)
-    ).map(({ attempted, ...t }) => ({
-      ...t,
-      attempted: attempted.map((a) => ids.get(a)).filter(Boolean),
-      calls: t.calls
-        .slice(0, 12)
-        .map(([name, kind]) => [ids.get(name) || 'other', kind]),
-      more: t.calls.length > 12,
-    })),
+    examples: (turns.length <= 48 ? turns : picked.slice(0, 48))
+      .sort((a, b) => b.at - a.at)
+      .map(({ attempted, ...t }) => ({
+        ...t,
+        attempted: attempted.map((a) => ids.get(a)).filter(Boolean),
+        calls: t.calls
+          .slice(0, 12)
+          .map(([name, kind]) => [ids.get(name) || 'other', kind]),
+        more: t.calls.length > 12,
+      })),
   }
 }
 const instruction = [
@@ -121,7 +97,9 @@ function ensure(value) {
 export function prepare(report, selection) {
   const { examples, catalog } = report.sample
   ensure(
-    Array.isArray(selection) && selection.length > 0 && selection.length <= 72,
+    Array.isArray(selection) &&
+      selection.length > 0 &&
+      selection.length <= 48 + catalog.length,
   )
   const edits = new Map(selection.map((e) => [e.id, e.text]))
   ensure(edits.size === selection.length)
@@ -153,7 +131,7 @@ export function prepare(report, selection) {
       : '\nВ этой выборке нет полного охвата за длительный период. Не предлагай retire и удаление.') +
     '\n' +
     JSON.stringify(data)
-  ensure(prompt.length <= 32000)
+  if (prompt.length > 96000) throw Error('large')
   return {
     prompt,
     data: {

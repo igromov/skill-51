@@ -199,14 +199,13 @@ test('an earlier failed attempt outside the sample rules out a missed load', () 
   assert.ok(!data.examples.some((e) => e.id === 'E1'))
   assert.throws(() => validate(pack({ ...response, ids: ['E2', 'E5'] }), data))
 })
-test('coverage beyond overview and partial synthetic histories', async () => {
+test('full catalogue without pagination and partial synthetic histories', async () => {
   const r = analyze(
     Array.from({ length: 105 }, (_, i) => session('item' + i, turn(a))),
     Array.from({ length: 61 }, (_, i) => ({ ...catalog[0], name: 'item' + i })),
-    { part: 3, shelf: 2 },
   )
-  assert.equal(r.sample.examples.length, 9)
-  assert.equal(r.sample.catalog.length, 13)
+  assert.equal(r.sample.examples.length, 48)
+  assert.equal(r.sample.catalog.length, 61)
   assert.equal(r.skills.length, 61)
   const demo = await scan({ mode: 'demo' })
   for (const days of [0, 7, 30, 90])

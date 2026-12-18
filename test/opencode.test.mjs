@@ -9,7 +9,6 @@ import {
   mkdirSync,
   rmSync,
   readFileSync,
-  readdirSync,
 } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -17,9 +16,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
 
 test(
-  '/51 in OpenCode v2: saved credential, session model, isolated generation, browser handoff',
-  { skip: process.env.TEST_OPENCODE !== '1', timeout: 65000 },
+  '/51 in OpenCode: current session, no tool calls or extra generation, browser handoff',
+  { skip: !['1', 'v1'].includes(process.env.TEST_OPENCODE), timeout: 65000 },
   async (t) => {
+    const legacy = process.env.TEST_OPENCODE === 'v1'
+    let boot
     const root = mkdtempSync(join(tmpdir(), 'skill 51 check '))
     const dir = join(root, 'config', 'opencode')
     mkdirSync(dir, { recursive: true })
@@ -49,39 +50,16 @@ test(
         ],
       }
       const msg = requests.at(-1).body.messages.at(-1)
-      const marker =
-        msg.role === 'user' &&
-        typeof msg.content === 'string' &&
-        msg.content.match(/^skill-51:session:([a-f0-9]{24})/)
-      const call = marker && {
-        index: 0,
-        id: 'call_51',
-        type: 'function',
-        function: {
-          name: 'shell',
-          arguments: JSON.stringify({
-            command: msg.content.split('\n')[1],
-            description: 'Анализирую скиллы',
-            timeout: 360000,
-          }),
-        },
-      }
-      for (const [delta, finish_reason] of call
-        ? [
-            [
-              {
-                role: 'assistant',
-                content: 'Анализирую скиллы…',
-                tool_calls: [call],
-              },
-              null,
-            ],
-            [{}, 'tool_calls'],
-          ]
-        : [
-            [{ role: 'assistant', content: JSON.stringify(result) }, null],
-            [{}, 'stop'],
-          ])
+      const revision = JSON.stringify(msg.content).includes('skill-51:chat:')
+      const content = revision
+        ? 'Анализирую скиллы…\n\x60\x60\x60json\n' +
+          JSON.stringify(result) +
+          '\n\x60\x60\x60\nГотово.'
+        : 'ОК'
+      for (const [delta, finish_reason] of [
+        [{ role: 'assistant', content }, null],
+        [{}, 'stop'],
+      ])
         res.write(
           'data: ' +
             JSON.stringify({
@@ -98,6 +76,7 @@ test(
     fake.listen(0, '127.0.0.1')
     await once(fake, 'listening')
     t.after(async () => {
+      stop()
       fake.close()
       await delay(400)
       rmSync(root, {
@@ -107,32 +86,48 @@ test(
         retryDelay: 200,
       })
     })
-    const cfg = {
-      permissions: [{ action: '*', resource: '*', effect: 'allow' }],
-      providers: {
-        corp: {
-          name: 'Example',
-          package: '@opencode/ai/providers/openai-compatible',
-          settings: {
-            baseURL: 'http://127.0.0.1:' + fake.address().port + '/v1',
-          },
-          models: {
-            testmodel: {
-              capabilities: {
-                reasoning: {
-                  supported: true,
-                  effort: ['low', 'high', 'xhigh'],
-                },
+    const cfg = legacy
+      ? {
+          model: 'corp/testmodel',
+          enabled_providers: ['corp'],
+          provider: {
+            corp: {
+              npm: '@ai-sdk/openai-compatible',
+              name: 'corp',
+              options: {
+                baseURL: 'http://127.0.0.1:' + fake.address().port + '/v1',
+                apiKey: key,
               },
-              variants: ['low', 'high', 'xhigh'].map((id) => ({
-                id,
-                body: { reasoning_effort: id },
-              })),
+              models: { testmodel: { name: 'example' } },
             },
           },
-        },
-      },
-    }
+        }
+      : {
+          permissions: [{ action: '*', resource: '*', effect: 'allow' }],
+          providers: {
+            corp: {
+              name: 'Example',
+              package: '@opencode/ai/providers/openai-compatible',
+              settings: {
+                baseURL: 'http://127.0.0.1:' + fake.address().port + '/v1',
+              },
+              models: {
+                testmodel: {
+                  capabilities: {
+                    reasoning: {
+                      supported: true,
+                      effort: ['low', 'high', 'xhigh'],
+                    },
+                  },
+                  variants: ['low', 'high', 'xhigh'].map((id) => ({
+                    id,
+                    body: { reasoning_effort: id },
+                  })),
+                },
+              },
+            },
+          },
+        }
     writeFileSync(join(dir, 'opencode.json'), JSON.stringify(cfg))
     writeFileSync(join(dir, 'AGENTS.md'), 'HIDDEN_PROFILE_INSTRUCTION')
     const env = {
@@ -153,6 +148,20 @@ test(
       OPENCODE_DISABLE_AUTOUPDATE: '1',
       OPENCODE_DISABLE_PROJECT_CONFIG: '1',
       OPENCODE_SERVER_PASSWORD: 'local-test-only',
+    }
+    if (!legacy) env.OPENCODE_DB = 'custom.db'
+    env.OPENCODE_DISABLE_DEFAULT_PLUGINS = '1'
+    env.OPENCODE_DISABLE_CLAUDE_CODE = '1'
+    env.npm_config_registry = 'http://127.0.0.1:1'
+    for (let i = 0; i < 100; i++) {
+      const skill = join(dir, 'skills', 'check-' + i)
+      mkdirSync(skill, { recursive: true })
+      writeFileSync(
+        join(skill, 'SKILL.md'),
+        '---\nname: check-' +
+          i +
+          '\ndescription: Check input boundaries and expected responses for the form\n---\n',
+      )
     }
     const install = spawnSync(process.execPath, ['install.mjs'], {
       env,
@@ -177,7 +186,39 @@ test(
     function background`,
       ),
     )
-    const boot = spawn(
+    const texts = [
+      'Сопоставь макет с требованиями по экрану',
+      'Проверь, где интерфейс отличается от спецификации',
+    ]
+    const reportFile = join(dir, 'skills/skill-51/handoff.json')
+    if (legacy) {
+      for (const args of [[texts[0]], [texts[1]], ['--command', '51']]) {
+        const p = spawn(
+          'opencode',
+          ['run', '--title', 'test', '--model', 'corp/testmodel', ...args],
+          {
+            env,
+            cwd: root,
+            windowsHide: true,
+            stdio: 'ignore',
+            timeout: 15000,
+          },
+        )
+        assert.equal((await once(p, 'close'))[0], 0)
+      }
+      await delay(1200)
+      assert.equal(requests.length, 3)
+      assert.match(
+        JSON.stringify(requests.at(-1).body.messages.at(-1)),
+        /skill-51:chat:/,
+      )
+      assert.deepEqual(JSON.parse(readFileSync(reportFile, 'utf8')), {
+        model: 'Текущий чат',
+        count: 1,
+      })
+      return
+    }
+    boot = spawn(
       'opencode',
       [
         'serve',
@@ -190,7 +231,8 @@ test(
       ],
       { cwd: root, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
     )
-    const stop = () => {
+    function stop() {
+      if (!boot) return
       if (boot.exitCode !== null || boot.signalCode !== null) return
       if (process.platform === 'win32')
         spawn(
@@ -200,7 +242,7 @@ test(
         )
       else boot.kill()
     }
-    t.after(stop)
+
     let banner = ''
     for (const s of [boot.stdout, boot.stderr])
       s.on('data', (b) => (banner += b))
@@ -248,7 +290,7 @@ test(
     await delay(800)
     const path = await session()
     assert.ok((await api(path + '/command', { name: '51', text: '' })).ok)
-    const reportFile = join(dir, 'skills/skill-51/handoff.json')
+
     let report
     for (let i = 0; i < 70; i++) {
       await delay(200)
@@ -258,61 +300,37 @@ test(
       } catch {}
     }
 
-    assert.deepEqual(report, { model: 'corp/testmodel#xhigh', count: 1 })
-    await delay(700)
-    const generations = requests.filter(
-      (q) => q.body.reasoning_effort === 'xhigh',
-    )
-    assert.equal(generations.length, 1)
-    const [q] = generations
+    assert.deepEqual(report, { model: 'Текущий чат', count: 1 })
+    await delay(400)
+    assert.equal(requests.length, 3)
+    const q = requests.at(-1)
     assert.ok(q.matched)
-    assert.equal(q.url, '/v1/chat/completions')
     assert.equal(q.body.model, 'testmodel')
-    assert.equal(q.body.tools, undefined)
-    assert.equal(q.body.messages.length, 1)
-    const prompt = q.body.messages[0].content
+    assert.equal(q.body.reasoning_effort, 'low')
+    const prompt = q.body.messages.at(-1).content
+    assert.match(prompt, /skill-51:chat:/)
     assert.match(prompt, /Сопоставь макет/)
-    assert.doesNotMatch(
-      prompt,
-      /HIDDEN_PROFILE_INSTRUCTION|skill-51:session:|apiKey|baseURL/,
-    )
+    assert.match(prompt, /S100/)
+    assert.match(prompt, /Не вызывай инструменты/)
+    assert.doesNotMatch(prompt, /127[.]0[.]0[.]1|apiKey|baseURL/)
     assert.ok(!prompt.includes(root) && !prompt.includes(key))
-    const command = requests.find((q) =>
-      q.body.messages.at(-1)?.content?.startsWith?.('skill-51:session:'),
-    )
-    assert.equal(command.body.reasoning_effort, 'low')
-    assert.ok(
-      !command.body.messages
-        .at(-1)
-        .content.includes(root.replaceAll('\\', '/')),
-    )
-
-    const db = new DatabaseSync(join(root, 'data/opencode/opencode.db'), {
+    const db = new DatabaseSync(join(root, 'data/opencode/custom.db'), {
       readOnly: true,
     })
     try {
-      const parts = db
+      const split = db
         .prepare(
-          "select data from session_part where session_id=? and type='tool'",
+          "select 1 from sqlite_master where type='table' and name='session_part'",
         )
-        .all(path.slice(8))
-      const data = JSON.stringify(parts)
-      assert.match(data, /Анализ завершён/)
-      assert.doesNotMatch(
-        data,
-        /127[.]0[.]0[.]1|Сопоставь макет|apiKey|baseURL/,
-      )
+        .get()
+      const toolSQL = split
+        ? "select count(*) n from session_part where session_id=? and type='tool'"
+        : "select count(*) n from session_message m,json_each(m.data,'$.content') p where m.session_id=? and json_extract(p.value,'$.type')='tool'"
+      assert.equal(db.prepare(toolSQL).get(path.slice(8)).n, 0)
       assert.equal(db.prepare('select count(*) n from session_v2').get().n, 3)
     } finally {
       db.close()
     }
-    const logs = join(root, 'data/opencode/log')
-    for (const name of readdirSync(logs))
-      assert.ok(
-        !readFileSync(join(logs, name), 'utf8').includes(
-          'Ты проводишь ревизию набора скиллов',
-        ),
-      )
     stop()
   },
 )

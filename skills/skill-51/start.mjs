@@ -4,13 +4,7 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { homedir } from 'node:os'
-import {
-  revision,
-  issue,
-  sessionModel,
-  explicitModel,
-} from './lib/revision.mjs'
+import { revision, explicitModel } from './lib/revision.mjs'
 export function serve({ view }) {
   const token = randomBytes(24).toString('hex')
   const files = {
@@ -86,7 +80,7 @@ function openBrowser(url) {
     process.platform === 'win32'
       ? ['rundll32.exe', 'url.dll,FileProtocolHandler']
       : process.platform === 'darwin'
-        ? ['open']
+        ? ['/usr/bin/open']
         : ['xdg-open']
   return new Promise((resolve) => {
     const child = spawn(bin, [...params, url], {
@@ -136,39 +130,23 @@ function background(args) {
 async function start() {
   const args = process.argv.slice(2)
   if (!process.getBuiltinModule('node:sqlite')) throw Error('node')
-  if (args.length === 1 && args[0] === '--ticket') {
-    const marker = issue()
-    const file = process.argv[1].replaceAll('\\', '/')
-    const home = homedir().replaceAll('\\', '/') + '/'
-    const path = file.startsWith(home)
-      ? '$HOME/' + file.slice(home.length)
-      : file
-    const flag = process.execArgv.includes('--experimental-sqlite')
-      ? ' --experimental-sqlite'
-      : ''
-    console.log(
-      marker +
-        '\nnode' +
-        flag +
-        ' "' +
-        path +
-        '" --session ' +
-        marker.split(':').at(-1),
-    )
-    return
-  }
   const seen = new Set()
   for (let i = 0; i < args.length; i++) {
     const flag = args[i]
     if (seen.has(flag)) throw Error()
     seen.add(flag)
-    if (['--session', '--json', '--db', '--model'].includes(flag)) {
+    if (['--json', '--db', '--model'].includes(flag)) {
       const val = args[++i]
       if (!val || val.startsWith('--')) throw Error()
     } else if (
-      !['--worker', '--detach', '--demo', '--example', '--no-open'].includes(
-        flag,
-      )
+      ![
+        '--chat',
+        '--worker',
+        '--detach',
+        '--demo',
+        '--example',
+        '--no-open',
+      ].includes(flag)
     )
       throw Error()
   }
@@ -180,15 +158,10 @@ async function start() {
     throw Error()
   const value = (key) =>
     args.includes(key) ? args[args.indexOf(key) + 1] : undefined
-  const session = args.includes('--session')
+  const session = args.includes('--chat')
   const worker = args.includes('--worker')
   if (worker && !process.send) throw Error()
-  if (
-    session &&
-    (args[0] !== '--session' ||
-      args.length !== (worker ? 3 : 2) ||
-      !/^[a-f0-9]{24}$/.test(args[1]))
-  )
+  if (session && (args[0] !== '--chat' || args.length !== (worker ? 2 : 1)))
     throw Error()
   if ((session || args.includes('--detach')) && !worker) return background(args)
   const mode = args.includes('--demo')
@@ -203,11 +176,12 @@ async function start() {
     file: mode === 'json' ? value('--json') : value('--db'),
   }
 
+  let published = false
   if (session) {
-    try {
-      options.model = sessionModel(args[1])
-    } catch {
-      options.failure = true
+    options.publish = (text) => {
+      if (!process.connected) throw Error('chatStopped')
+      published = true
+      process.send({ text, done: true })
     }
   } else if (args.includes('--model') && mode !== 'demo') {
     options.model = explicitModel(value('--model'))
@@ -216,10 +190,10 @@ async function start() {
   const ctrl = new AbortController()
   if (worker)
     process.once('disconnect', () => {
-      if (!done) ctrl.abort()
+      if (!done && !published) ctrl.abort()
     })
   const status = (text) => {
-    if (worker && process.connected) process.send({ text })
+    if (!session && worker && process.connected) process.send({ text })
   }
   let previous
   const view = await revision(
@@ -245,10 +219,16 @@ async function start() {
     ? 'Только локальная статистика. ' + report.error
     : report.model
       ? 'Анализ завершён. Выводов: ' + report.findings.length + '.'
-      : options.model
+      : options.model || session
         ? 'Мало подходящих фрагментов для ИИ. Готова локальная статистика.'
         : 'Отчёт готов.'
-  if (worker) status(summary)
+  if (session) {
+    if (!published)
+      options.publish(
+        'skill-51:session:status\nНе используй инструменты. Передай только статус. ' +
+          summary,
+      )
+  } else if (worker) status(summary)
   else console.error(summary)
   const { server, token } = serve({ view })
   server.listen(0, '127.0.0.1', async () => {
@@ -257,7 +237,7 @@ async function start() {
       console.log('51 · Ссылка только для вас (30 минут бездействия)\n' + url)
     if (!args.includes('--no-open')) {
       const ok = await openBrowser(url)
-      if (worker && process.connected) {
+      if (worker && !session && process.connected) {
         done = true
         process.send({
           done: true,

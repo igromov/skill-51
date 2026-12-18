@@ -9,10 +9,13 @@ export const config = join(
   process.env.XDG_CONFIG_HOME || join(home, '.config'),
   'opencode',
 )
-export const defaultDB = join(
+const dataDir = join(
   process.env.XDG_DATA_HOME || join(home, '.local', 'share'),
   'opencode',
-  'opencode.db',
+)
+export const defaultDB = path.resolve(
+  dataDir,
+  process.env.OPENCODE_DB || 'opencode.db',
 )
 
 export function scrub(s) {
@@ -60,8 +63,15 @@ export function normalize(info, messages, format) {
         })
     }
     if (type === 'user')
-      revision =
-        typeof m.text === 'string' && m.text.startsWith('skill-51:session:')
+      revision = [
+        m.text,
+        ...parts.filter((p) => p.type === 'text').map((p) => p.text),
+      ].some(
+        (text) =>
+          typeof text === 'string' &&
+          (text.startsWith('skill-51:session:') ||
+            /skill-51:chat:[a-f0-9]{32}/.test(text)),
+      )
     if (revision) continue
     if (type === 'user' && !m.synthetic && !m.ignored) {
       prompt = scrub(

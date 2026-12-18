@@ -30,7 +30,8 @@ const v4Files = [
   'lib/report.mjs',
   'web/style.css',
 ]
-const files = [...v4Files, 'lib/revision.mjs']
+const v5Files = [...v4Files, 'lib/revision.mjs']
+const files = [...v5Files, 'lib/chat.mjs']
 const previousFiles = v4Files.map((f) =>
   f === 'lib/opencode.mjs'
     ? 'web/draft.js'
@@ -86,7 +87,7 @@ function oldCommandBody(target) {
   )
 }
 
-function commandBody(target) {
+function v5CommandBody(target) {
   const flag = process.execArgv.includes('--experimental-sqlite')
     ? ' --experimental-sqlite'
     : ''
@@ -99,6 +100,26 @@ function commandBody(target) {
     '!\x60' + launch + ' --ticket\x60',
     'Пользователь запустил /51. Сообщи «Анализирую скиллы…». Затем один раз вызови инструмент оболочки с таймаутом 360000 мс, дождись результата. Скопируй без изменений строку node с параметром --session.',
     'Не добавляй параметры и не запускай другие инструменты. Не читай историю, настройки или отчёт. Передай только итоговый статус, включая ошибку, если она была. Не повторяй запуск.',
+    '',
+  ].join('\n')
+}
+
+function commandBody(target) {
+  const flag = process.execArgv.includes('--experimental-sqlite')
+    ? ' --experimental-sqlite'
+    : ''
+  // GUI-launched macOS apps can omit Homebrew directories.
+  const runtime =
+    process.platform === 'darwin'
+      ? 'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" node'
+      : 'node'
+  const launch = runtime + flag + ' ' + shellPath(join(target, 'start.mjs'))
+  return [
+    '---',
+    'description: Ревизия скиллов · фрагменты истории сохранятся в этом чате',
+    'subagent: false',
+    '---',
+    '!\x60' + launch + ' --chat\x60',
     '',
   ].join('\n')
 }
@@ -145,6 +166,7 @@ function apply(mode) {
   const previous = stat(command) ? read(command) : null
   const expected = commandBody(target)
   const oldShortcut =
+    previous === v5CommandBody(target) ||
     previous === oldCommandBody(target) ||
     previous ===
       oldCommandBody(target).replace(
@@ -179,7 +201,9 @@ function apply(mode) {
     const inventory = stat(join(target, 'web/match.js'))
       ? previousFiles
       : stat(join(target, 'lib/revision.mjs'))
-        ? files
+        ? stat(join(target, 'lib/chat.mjs'))
+          ? files
+          : v5Files
         : v4Files
     verifyInventory(target, legacy ? ['SKILL.md'] : [...inventory, receipt])
     if (
@@ -199,7 +223,7 @@ function apply(mode) {
         'Уже есть другая версия skill-51. Обновите её исходным установщиком.',
       )
   }
-  const outdated = owned && !stat(join(target, 'lib/revision.mjs'))
+  const outdated = owned && !stat(join(target, 'lib/chat.mjs'))
   if (outdated && !remove && mode !== 'install')
     fail('Сначала обновите скилл через установщик.')
   if (check) {

@@ -258,7 +258,7 @@ test('install twice, refuse collision without changing files', (t) => {
   assert.equal(install().status, 0)
   assert.equal(install().status, 0)
   const file = join(dir, 'commands', '51.md')
-  assert.match(fs.readFileSync(file, 'utf8'), /--ticket/)
+  assert.match(fs.readFileSync(file, 'utf8'), /--chat/)
   fs.writeFileSync(file, 'custom')
   assert.notEqual(install().status, 0)
   assert.equal(fs.readFileSync(file, 'utf8'), 'custom')

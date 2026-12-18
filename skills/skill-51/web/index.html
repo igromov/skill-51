@@ -3,7 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>51-й скилл · OpenCode</title>
+    <meta
+      name="description"
+      content="Локальная карта загрузок скиллов OpenCode и повторяющихся просьб."
+    />
+    <title>51-й скилл для OpenCode</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/style.css" />
     <script type="module" src="/app.js"></script>
@@ -13,9 +17,9 @@
       <div class="wrap bar">
         <div class="brand"><b>/51</b> 51-й скилл</div>
         <span id="mode"></span> <span class="spacer"></span
-        ><span class="local">● &nbsp;Только на этом устройстве</span>
-        <button id="reload" title="Прочитать историю заново">
-          ↻ &nbsp;Обновить
+        ><span class="local">Данные остаются на устройстве</span>
+        <button type="button" id="reload" title="Прочитать историю заново">
+          Обновить
         </button>
       </div>
     </header>
@@ -26,36 +30,65 @@
           <div id="coverage"></div>
         </div>
         <div class="filters">
-          <div id="period"></div>
-          <button id="projects">Проекты ⌄</button>
+          <div id="period" role="group" aria-label="Период"></div>
+          <button type="button" id="projects" aria-haspopup="dialog">
+            Проекты
+          </button>
         </div>
       </section>
-      <div id="progress" role="status">Открываю историю OpenCode…</div>
+      <noscript
+        >Для чтения локального отчёта включите JavaScript и обновите
+        страницу.</noscript
+      >
+      <div id="progress" hidden role="status">Открываю историю OpenCode…</div>
       <div id="report" hidden>
-        <div id="note"></div>
+        <div id="note" role="status"></div>
         <div class="atlas">
           <section class="night">
             <div class="maphead">
-              <span id="summary"></span><small>РАЗМЕР ≈ ЗАГРУЗКИ</small>
+              <span id="summary" aria-live="polite"></span
+              ><small id="hint">Размер круга показывает число загрузок</small>
             </div>
-            <div id="map"></div>
+            <div
+              id="map"
+              role="group"
+              aria-label="Карта загрузок. Для перехода между кругами используйте стрелки"
+            ></div>
             <div class="legend">
-              <span>До 7 дней</span><span>8–30 дней</span><span>Давно</span
-              ><span>Без загрузок</span>
+              <span>До 7 дней</span><span>От 8 до 30 дней</span
+              ><span>Более 30 дней</span><span>Без загрузок</span>
             </div>
           </section>
           <section class="catalog">
             <input
               type="search"
+              autocomplete="off"
               id="search"
               aria-label="Найти скилл"
-              placeholder="Поиск по скиллам"
+              placeholder="Найти по имени или описанию"
             />
-            <div class="row cap">
-              <span>Скилл</span><span>Загр.</span><span>Чаты</span
-              ><span>Последняя</span>
+            <div class="scroll">
+              <table aria-label="Использование скиллов">
+                <thead>
+                  <tr class="row cap">
+                    <th scope="col">Скилл</th>
+                    <th scope="col">Загрузки</th>
+                    <th scope="col">Чаты</th>
+                    <th scope="col">Последняя</th>
+                  </tr>
+                </thead>
+                <tbody id="rows"></tbody>
+              </table>
             </div>
-            <div id="rows"></div>
+            <div class="pager" hidden>
+              <span id="range" aria-live="polite"></span>
+              <button type="button" id="prev" aria-label="Предыдущие скиллы">
+                Назад
+              </button>
+              <button type="button" id="next" aria-label="Следующие скиллы">
+                Далее
+              </button>
+            </div>
           </section>
         </div>
         <section class="find">
@@ -68,10 +101,11 @@
         </details>
       </div>
     </main>
-    <dialog>
+    <dialog aria-labelledby="dialogTitle">
       <div class="bar">
-        <button id="back">← Назад</button><span class="spacer"></span
-        ><button id="close" aria-label="Закрыть">✕</button>
+        <button type="button" id="back">Назад</button
+        ><span class="spacer"></span
+        ><button type="button" id="close" aria-label="Закрыть">Закрыть</button>
       </div>
       <article></article>
     </dialog>

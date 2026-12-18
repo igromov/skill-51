@@ -18,7 +18,7 @@ const date = (t, full = false) =>
     : '—'
 const color = (k) =>
   !k.last
-    ? '#ccd0e1'
+    ? 'var(--unused)'
     : Date.now() - k.last <= 7 * day
       ? 'var(--green)'
       : Date.now() - k.last <= 30 * day
@@ -34,9 +34,9 @@ const names = {
 const sample = (e) =>
   '<div class="example"><small>' +
   esc(e.project) +
-  ' · ' +
+  ', ' +
   date(e.at, true) +
-  (names[e.kind] ? ' · ' + names[e.kind] : '') +
+  (names[e.kind] ? ', ' + names[e.kind] : '') +
   '</small>' +
   esc(e.prompt || 'Без текста запроса') +
   '</div>'
@@ -51,20 +51,34 @@ function show(html, back) {
   box.innerHTML = html
   $('#back').style.visibility = back ? 'visible' : 'hidden'
   $('#back').onclick = back || null
+  const heading = box.querySelector('h2')
+  heading.id = 'dialogTitle'
+  heading.tabIndex = -1
   if (!dlg.open) dlg.showModal()
+  heading.focus({ preventScroll: true })
   dlg.scrollTop = 0
 }
 $('#close').onclick = () => dlg.close()
 dlg.onclick = (e) => {
-  if (e.target === dlg && e.clientX < dlg.getBoundingClientRect().left)
+  const r = dlg.getBoundingClientRect()
+  if (
+    e.target === dlg &&
+    (e.clientX < r.left ||
+      e.clientX > r.right ||
+      e.clientY < r.top ||
+      e.clientY > r.bottom)
+  )
     dlg.close()
 }
 function periods() {
+  const focused = $('#period').contains(document.activeElement)
   $('#period').innerHTML = [7, 30, 90, 0]
     .map(
       (n) =>
-        '<button data-day="' +
+        '<button type="button" data-day="' +
         n +
+        '" aria-pressed="' +
+        (n === days) +
         '" class="' +
         (n === days ? 'on' : '') +
         '">' +
@@ -72,6 +86,7 @@ function periods() {
         '</button>',
     )
     .join('')
+  if (focused) $('#period .on').focus()
 }
 $('#period').onclick = (e) => {
   if (e.target.dataset.day) {
@@ -95,7 +110,7 @@ $('#projects').onclick = () => {
             '</label>',
         )
         .join('') +
-      '<div class="tools"><button id="all">Выбрать все</button><button class="primary" id="apply">Применить</button></div>',
+      '<div class="tools"><button type="button" id="all">Выбрать все</button><button type="button" class="primary" id="apply">Применить</button></div>',
   )
   $('#all').onclick = () =>
     box.querySelectorAll('input').forEach((x) => (x.checked = true))
@@ -116,6 +131,9 @@ async function load(refresh = false) {
     ? data?.projects.filter((p) => exclude.includes(p.id)).map((p) => p.label)
     : null
   p.hidden = false
+  $('#reload').disabled = true
+  $('#projects').disabled = true
+  $('#report').setAttribute('aria-busy', 'true')
   p.textContent = 'Собираю отчёт…'
   try {
     const res = await fetch('/scan', {
@@ -149,17 +167,25 @@ async function load(refresh = false) {
         }
         p.textContent =
           x.phase +
-          ' · Диалоги: ' +
+          '. Диалоги: ' +
           x.read +
-          ' · Загрузки: ' +
+          '. Загрузки: ' +
           x.loads +
           '  ' +
-          x.first.map(([k, n]) => k + ' × ' + n).join(' · ')
+          x.first.map(([k, n]) => k + ' × ' + n).join(', ')
       }
     }
   } catch {
+    if (run !== seq) return
+    $('#report').hidden = true
     p.textContent =
       'Отчёт недоступен. Перезапустите /51 или node start.mjs с Node.js 24 и откройте новую ссылку.'
+  } finally {
+    if (run === seq) {
+      $('#report').removeAttribute('aria-busy')
+      $('#reload').disabled = false
+      $('#projects').disabled = !data
+    }
   }
 }
 function render() {
@@ -177,59 +203,86 @@ function render() {
   } = data
   $('#mode').textContent =
     data.mode === 'demo'
-      ? 'ДЕМО · СИНТЕТИКА'
+      ? 'Демо на вымышленных данных'
       : data.mode === 'json'
         ? 'JSON'
         : ''
-  $('#projects').textContent =
-    (exclude.length
-      ? 'Проекты ' + (projects.length - exclude.length) + '/' + projects.length
-      : 'Все проекты') + ' ⌄'
-  $('#coverage').textContent =
-    (first ? date(first, true) + ' — ' + date(last, true) + '  ·  ' : '') +
-    'Диалоги: ' +
+  $('#projects').textContent = exclude.length
+    ? 'Проекты ' + (projects.length - exclude.length) + '/' + projects.length
+    : 'Все проекты'
+  $('#coverage').innerHTML =
+    (first
+      ? '<span>С ' + date(first, true) + ' по ' + date(last, true) + '</span>'
+      : '') +
+    '<span>Диалоги <b>' +
     dialogs +
     ' из ' +
     total +
-    '  ·  Загрузки: ' +
-    loads
+    '</b></span><span>Загрузки <b>' +
+    loads +
+    '</b></span>'
   $('#note').textContent = [
     ...stats.notes,
     !last
-      ? 'За этот период нет событий. Выберите больше дней или запустите node start.mjs --demo.'
+      ? exclude.length
+        ? 'Нет диалогов в выборке. Проверьте проекты и период.'
+        : days
+          ? 'За этот период нет событий. Выберите «Всё время».'
+          : 'История пока пуста. Чтобы изучить пример, запустите node start.mjs --demo.'
       : last - first < 8 * day
-        ? 'История короткая. Пока рано судить о пользе скиллов без вызовов.'
+        ? 'В выборке меньше восьми дней. По ней рано судить о пользе скиллов без загрузок.'
         : '',
   ].join(' ')
   $('#report').hidden = false
   filter()
+  const forms = new Intl.PluralRules('ru')
+  function amount(n, one, few, many) {
+    return n + ' ' + ({ one, few, many }[forms.select(n)] || many)
+  }
+  const finding = (id, title, copy, button) =>
+    '<section class="card"><h3>' +
+    title +
+    '</h3><p>' +
+    copy +
+    '</p><button type="button" id="' +
+    id +
+    '" aria-haspopup="dialog">' +
+    button +
+    '</button></section>'
   $('#cards').innerHTML =
-    '<button class="card" id="habits"><span class="tag">Повторы · ' +
-    habits.length +
-    '</span><h3>' +
-    (habits.length
-      ? 'Вы уже говорили это в ' + habits[0].count + ' диалогах'
-      : 'Какие просьбы повторяются?') +
-    '</h3><p>' +
-    (habits.length
-      ? '«' + esc(habits[0].text) + '»'
-      : 'Жду похожую инструкцию хотя бы в двух разных диалогах.') +
-    '</p><strong>' +
-    (habits.length ? 'Собрать черновик →' : 'Как это работает →') +
-    '</strong></button>' +
-    '<button class="card" id="misses"><span class="tag">Возможные пропуски · ' +
-    misses.length +
-    '</span><h3>' +
-    (misses.length
-      ? 'Где мог пригодиться ' + esc(misses[0].name) + '?'
-      : 'Кого забыли позвать?') +
-    '</h3><p>' +
-    (misses.length
-      ? '«' + esc(misses[0].examples[0].prompt) + '»'
-      : 'Пока нет совпадений с описаниями без попытки вызова.') +
-    '</p><strong>' +
-    (misses.length ? 'Проверить гипотезу →' : 'Что ищем →') +
-    '</strong></button>'
+    finding(
+      'habits',
+      habits.length
+        ? amount(habits.length, 'повтор', 'повтора', 'повторов')
+        : 'Повторов пока нет',
+      habits.length
+        ? 'В <b>' +
+            amount(habits[0].count, 'диалоге', 'диалогах', 'диалогах') +
+            '</b> вы просили «' +
+            esc(habits[0].text) +
+            '»'
+        : 'Похожие просьбы появятся здесь, когда встретятся в разных диалогах.',
+      habits.length ? 'Собрать черновик' : 'Как найти повторы',
+    ) +
+    finding(
+      'misses',
+      misses.length
+        ? amount(
+            misses.length,
+            'возможный пропуск',
+            'возможных пропуска',
+            'возможных пропусков',
+          )
+        : 'Возможных пропусков не видно',
+      misses.length
+        ? '<b>' +
+            esc(misses[0].name) +
+            '</b> мог пригодиться для запроса «' +
+            esc(misses[0].examples[0].prompt) +
+            '»'
+        : 'Совпадений со скиллами, которые не пытались вызвать в диалоге, пока нет.',
+      misses.length ? 'Проверить гипотезу' : 'Как проверить пропуски',
+    )
   $('#habits').onclick = () => list('habits')
   $('#misses').onclick = () => list('misses')
   $('#details').innerHTML =
@@ -246,38 +299,68 @@ function render() {
     '. Период по датам запросов и попыток. Диалоги без таких событий не входят в охват.</p><p>Загрузки — завершённые вызовы инструмента skill и отдельные события skill. Давность от сегодняшнего дня. Без загрузок означает лишь отсутствие записей за период. Каталог с диска может отличаться от доступного агенту. Карта показывает первые 40 результатов, список — все.</p><p>Анализ по словам и небольшому словарю RU/EN, без модели. Фрагменты могут содержать личные сведения. Прежде чем копировать, удалите лишнее. Фильтры работают по снимку в памяти. Обновление перечитает данные.</p>'
 }
 function filter() {
-  const q = $('#search').value.toLowerCase()
+  $('#hint').textContent = defaultHint
+  const q = $('#search').value.trim().toLowerCase()
   view = data.skills.filter((k) =>
     (k.name + ' ' + (k.display || '') + ' ' + k.desc).toLowerCase().includes(q),
   )
-  $('#summary').textContent =
-    'Скиллы: ' +
-    view.length +
-    '  ·  С загрузками: ' +
-    view.filter((k) => k.count).length
+  $('.atlas').classList.toggle('empty-view', !view.length)
+  $('#summary').textContent = view.length
+    ? 'С загрузками ' +
+      view.filter((k) => k.count).length +
+      ' из ' +
+      view.length +
+      (view.length > 40 ? ' (на карте 40)' : '')
+    : 'Нет совпадений'
+  page = 0
+  table()
+  map()
+}
+let page = 0
+function table() {
+  const size = 7,
+    start = page * size,
+    q = $('#search').value.trim()
+  $('.pager').hidden = view.length <= size
+  $('#range').textContent =
+    start + 1 + '–' + Math.min(start + size, view.length) + ' из ' + view.length
+  $('#prev').disabled = !page
+  $('#next').disabled = start + size >= view.length
   $('#rows').innerHTML =
     view
+      .slice(start, start + size)
       .map(
         (k, i) =>
-          '<button data-i="' +
-          i +
-          '" class="row" title="' +
+          '<tr data-i="' +
+          (i + start) +
+          '" class="row"><td><button type="button" class="name" title="' +
           esc(k.name) +
-          '"><span class="name" style="--color:' +
+          '" aria-haspopup="dialog" style="--color:' +
           color(k) +
           '">' +
           esc(k.name) +
-          '</span><span>' +
+          '</button></td><td>' +
           k.count +
-          '</span><span>' +
+          '</td><td>' +
           k.dialogs +
-          '</span><span>' +
+          '</td><td title="' +
+          date(k.last, true) +
+          '">' +
           date(k.last) +
-          '</span></button>',
+          '</td></tr>',
       )
-      .join('') || '<p class="empty">Скиллов не найдено</p>'
-  map()
+      .join('') ||
+    '<tr><td class="empty" colspan="4">' +
+      (q ? 'Измените запрос или очистите поиск.' : 'Скиллов в выборке нет.') +
+      '</td></tr>'
 }
+function changePage(delta) {
+  page += delta
+  table()
+  if (document.activeElement === document.body) $('#rows button')?.focus()
+}
+$('#next').onclick = () => changePage(1)
+$('#prev').onclick = () => changePage(-1)
 $('#search').oninput = () => {
   if (data) filter()
 }
@@ -285,15 +368,17 @@ function map() {
   const el = $('#map'),
     w = el.clientWidth,
     h = el.clientHeight
-  if (!view.length || !w) {
-    el.textContent = 'Здесь появятся скиллы'
+  if (!view.length || !w || !h) {
+    el.textContent = $('#search').value.trim()
+      ? 'Нет совпадений. Попробуйте другое слово.'
+      : 'Карта появится после обнаружения скиллов или загрузок.'
     return
   }
   // Pack tangent circles, preferring positions near the centre of the viewport.
   const nodes = [],
     ratio = w / h
   for (const k of view.slice(0, 40)) {
-    const r = k.count ? 16 + 65 * Math.sqrt(k.count / view[0].count) : 14
+    const r = k.count ? 24 + 57 * Math.sqrt(k.count / view[0].count) : 14
     let best = { x: 0, y: 0, r, k },
       score = Infinity
     for (const n of nodes) {
@@ -324,10 +409,12 @@ function map() {
       const d = r * 2 * scale,
         left = w / 2 + (x - min('x') - size('x') / 2 - r) * scale,
         top = h / 2 + (y - min('y') - size('y') / 2 - r) * scale
-      const hint = esc(k.name) + ' · ' + k.count
+      const hint = esc(k.name) + ', загрузок ' + k.count
       return (
-        '<button data-i="' +
+        '<button type="button" data-i="' +
         i +
+        '" tabindex="' +
+        (i === 0 ? 0 : -1) +
         '" aria-label="' +
         hint +
         '" title="' +
@@ -345,16 +432,16 @@ function map() {
         'px;--color:' +
         color(k) +
         '">' +
-        (d > 25
+        (d >= 28 && k.count
           ? '<b style="font-size:' +
-            Math.min(42, d * 0.27) +
+            Math.max(14, Math.min(40, d * 0.28)) +
             'px">' +
             k.count +
             '</b>'
           : '') +
-        (d > 70
+        (d >= Math.max(56, k.name.length * 6.2 + 6)
           ? '<span style="font-size:' +
-            Math.min(15, d / 8) +
+            Math.max(13, Math.min(16, d / 8)) +
             'px">' +
             esc(k.name) +
             '</span>'
@@ -364,32 +451,53 @@ function map() {
     })
     .join('')
 }
+const defaultHint = $('#hint').textContent
+function hint(e) {
+  const k = view[e.target.closest('[data-i]')?.dataset.i]
+  $('#hint').textContent = k ? k.name + ', загрузок ' + k.count : defaultHint
+}
+$('#map').onpointerover = $('#map').onfocusin = hint
+$('#map').onpointerleave = $('#map').onfocusout = () =>
+  ($('#hint').textContent = defaultHint)
+$('#map').onkeydown = (e) => {
+  const delta = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[
+    e.key
+  ]
+  if (!delta) return
+  e.preventDefault()
+  const items = $('#map').children
+  const next =
+    items[(+e.target.dataset.i + delta + items.length) % items.length]
+  e.target.tabIndex = -1
+  next.tabIndex = 0
+  next.focus()
+}
 new ResizeObserver(map).observe($('#map'))
 $('#rows').onclick = $('#map').onclick = (e) => {
-  const btn = e.target.closest('button')
+  const btn = e.target.closest('[data-i]')
   if (!btn) return
   const k = view[btn.dataset.i]
   show(
     '<h2>' +
       esc(k.name) +
       '</h2><p>' +
-      esc(k.display && k.display !== k.name ? k.display + ' · ' : '') +
+      esc(k.display && k.display !== k.name ? k.display + ', ' : '') +
       esc(k.desc || 'Описание не найдено') +
       '</p><p>Загрузки: ' +
       k.count +
-      ' · Диалоги: ' +
+      '. Диалоги: ' +
       k.dialogs +
-      ' · Последняя: ' +
+      '. Последняя: ' +
       date(k.last, true) +
       '</p><p class="muted">Инструмент агента без явной метки: ' +
       (k.count - k.direct - k.asked) +
-      ' · С указанием в запросе: ' +
+      '. С указанием в запросе: ' +
       k.asked +
-      ' · События skill: ' +
+      '. События skill: ' +
       k.direct +
-      ' · Ошибки: ' +
+      '. Ошибки: ' +
       k.errors +
-      ' · Незавершённые: ' +
+      '. Незавершённые: ' +
       k.pending +
       '. Без метки нельзя установить, кто предложил вызов.</p>' +
       (k.size
@@ -406,7 +514,7 @@ $('#rows').onclick = $('#map').onclick = (e) => {
         ? '<p>Найдено версий: ' + k.copies + '. Показано одно описание.</p>'
         : '') +
       (k.examples.length
-        ? '<h3>Перед вызовом · последние ' +
+        ? '<h3>Перед вызовом. Последние ' +
           k.examples.length +
           '</h3>' +
           k.examples.map(sample).join('')
@@ -427,11 +535,11 @@ function list(key) {
       items
         .map(
           (h, i) =>
-            '<button class="choice" data-i="' +
+            '<button type="button" class="choice" data-i="' +
             i +
             '"><small>' +
-            (habit ? esc(h.kind) + ' · ' + esc(h.target) : 'Совпадение слов') +
-            ' · Диалоги: ' +
+            (habit ? esc(h.kind) + ', ' + esc(h.target) : 'Совпадение слов') +
+            '. Диалоги: ' +
             h.count +
             '</small><b>' +
             esc(h.text || h.name) +
@@ -450,7 +558,7 @@ function list(key) {
 }
 function actions(file) {
   return (
-    '<div class="tools"><button class="primary" id="copy">Скопировать</button><button id="save">Скачать ' +
+    '<div class="tools"><button type="button" class="primary" id="copy">Скопировать</button><button type="button" id="save">Скачать ' +
     file +
     '</button></div>'
   )
@@ -462,7 +570,7 @@ function bind(file) {
       $('#copy').textContent = 'Скопировано'
     } catch {
       $('#draft').select()
-      $('#copy').textContent = 'Выделено · Ctrl/Cmd+C'
+      $('#copy').textContent = 'Выделено, Ctrl/Cmd+C'
     }
   }
   $('#save').onclick = () => {
@@ -479,9 +587,9 @@ function draft(h) {
   const file = h.rule ? 'AGENTS.md' : h.existing ? 'addition.md' : 'SKILL.md'
   const md = markdown(h)
   show(
-    '<span class="tag">' +
+    '<h2>Закрепить просьбу</h2><p class="tag">' +
       esc(h.target) +
-      '</span><h2>Закрепить просьбу</h2><p>Шаблон «' +
+      '</p><p>Шаблон «' +
       template(h) +
       '». Диалоги: ' +
       h.count +
@@ -503,14 +611,14 @@ function draft(h) {
             i +
             '"> ' +
             esc(e.project) +
-            ' · ' +
+            ', ' +
             date(e.at, true) +
             '<br>' +
             esc(e.prompt) +
             '</label>',
         )
         .join('') +
-      '<button id="ai">Предпросмотр задания для OpenCode</button><div id="prompt"></div>',
+      '<button type="button" id="ai">Посмотреть задание</button><div id="prompt"></div>',
     () => list('habits'),
   )
   bind(file)
@@ -536,7 +644,7 @@ function draft(h) {
     $('#prompt').innerHTML =
       '<p>Передачи нет. При вставке в OpenCode текст может уйти провайдеру модели. Удалите личные данные.</p><textarea aria-label="Задание" rows="12" id="task">' +
       esc(prompt) +
-      '</textarea><button id="copyTask">Скопировать задание</button>'
+      '</textarea><button type="button" id="copyTask">Скопировать задание</button>'
     $('#copyTask').onclick = async () => {
       try {
         await navigator.clipboard.writeText($('#task').value)
@@ -551,13 +659,13 @@ function draft(h) {
 function miss(m) {
   const proposal = suggest(m)
   show(
-    '<span class="tag">Гипотеза · ' +
-      m.count +
-      ' диал.</span><h2>' +
+    '<h2>' +
       esc(m.name) +
-      '</h2><p>' +
+      '</h2><p class="tag">Гипотеза. Диалогов: ' +
+      m.count +
+      '</p><p>' +
       esc(m.desc) +
-      '</p><h3>Вариант description</h3><p class="muted">' +
+      '</p><h3>Новое описание</h3><p class="muted">' +
       (proposal === m.desc
         ? 'Недостаточно повторяющихся тем. Попробуйте свою формулировку.'
         : 'Добавлены общие темы из нескольких диалогов. Проверьте, относятся ли они к скиллу.') +
@@ -565,7 +673,7 @@ function miss(m) {
       esc(proposal) +
       '</textarea>' +
       actions('description.txt') +
-      '<p class="muted">Сравнение по общим основам слов и словарю RU/EN. Знак + означает новое совпадение, − потерянное. Модель и задачи не запускаются.</p><input id="probe" placeholder="Введите независимый запрос для проверки"><div id="probeResult"></div><div id="compare"></div>',
+      '<p class="muted">Сравнение по общим основам слов и словарю RU/EN. Знак + означает новое совпадение, − потерянное. Модель и задачи не запускаются.</p><label for="probe">Проверьте на своём запросе</label><input id="probe" autocomplete="off" type="text" name="probe" placeholder="Введите другой запрос"><div id="probeResult"></div><div id="compare"></div>',
     () => list('misses'),
   )
   bind('description.txt')
@@ -582,7 +690,7 @@ function miss(m) {
           ...kept,
           ...added.map((t) => '+ ' + t),
           ...lost.map((t) => '− ' + t),
-        ].join(' · ') || 'Нет совпадений',
+        ].join(', ') || 'Нет совпадений',
       ) +
       '</p>'
     )

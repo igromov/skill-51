@@ -5,7 +5,17 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { revision, explicitModel } from './lib/revision.mjs'
-export function serve({ view }) {
+function summaryForPage(report) {
+  const wanted = new Set(report.findings?.flatMap((f) => f.ids))
+  const examples = report.sample.examples
+    .filter((e) => wanted.has(e.id))
+    .map(({ attempted, ...e }) => e)
+  const titles = Object.fromEntries(
+    examples.map((e) => [e.chat, report.titles[e.chat]]),
+  )
+  return { ...report, sample: { audit: report.sample.audit, examples }, titles }
+}
+export function serve({ view, run }) {
   const token = randomBytes(24).toString('hex')
   const files = {
     '/': ['index.html', 'text/html'],
@@ -13,7 +23,12 @@ export function serve({ view }) {
 
     '/style.css': ['style.css', 'text/css'],
   }
-  let timeout
+  let timeout, current, finished
+  const observers = new Set()
+  const publish = (event) => {
+    current = { ...current, ...event }
+    for (const emit of observers) emit(current)
+  }
   const server = http.createServer(async (req, res) => {
     const host = '127.0.0.1:' + server.address().port
     res.setHeader('Cache-Control', 'no-store')
@@ -37,7 +52,7 @@ export function serve({ view }) {
     }
     if (
       req.method !== 'POST' ||
-      req.url !== '/scan' ||
+      !['/scan', '/detail'].includes(req.url) ||
       req.headers['x-key'] !== token
     )
       return reject()
@@ -52,7 +67,7 @@ export function serve({ view }) {
         body += b
         if (body.length > 65536) return reject()
       }
-      const { days, exclude } = JSON.parse(body)
+      const { days, exclude, kind, key } = JSON.parse(body)
       if (
         ![0, 7, 30, 90].includes(days) ||
         !Array.isArray(exclude) ||
@@ -62,7 +77,25 @@ export function serve({ view }) {
       clearTimeout(timeout)
       timeout = setTimeout(() => server.close(), 1800000).unref()
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
-      emit({ report: view({ days, exclude }) })
+      if (!view && finished) {
+        if (current) emit(current)
+        observers.add(emit)
+        res.on('close', () => observers.delete(emit))
+        await finished
+        observers.delete(emit)
+      }
+      if (res.destroyed) return
+      const report = view({ days, exclude })
+      if (req.url === '/detail') {
+        if (
+          !['directory', 'chat', 'skill'].includes(kind) ||
+          (kind !== 'directory' && typeof key !== 'string')
+        )
+          throw Error()
+        const detail = report.inspect(kind, key)
+        if (!detail) throw Error()
+        emit({ detail })
+      } else emit({ report: summaryForPage(report) })
     } catch {
       emit({ error: 'Не удалось прочитать отчёт.' })
     } finally {
@@ -70,6 +103,19 @@ export function serve({ view }) {
     }
   })
   server.once('listening', () => {
+    if (run)
+      finished = new Promise((resolve) => setImmediate(resolve))
+        .then(() => run(publish))
+        .then(
+          (ready) => {
+            view = ready
+          },
+          () => {
+            view = () => {
+              throw Error()
+            }
+          },
+        )
     timeout = setTimeout(() => server.close(), 1800000).unref()
   })
   return { server, token }
@@ -161,7 +207,13 @@ async function start() {
   const session = args.includes('--chat')
   const worker = args.includes('--worker')
   if (worker && !process.send) throw Error()
-  if (session && (args[0] !== '--chat' || args.length !== (worker ? 2 : 1)))
+  const flags = worker ? args.slice(0, -1) : args
+  if (
+    session &&
+    (args[0] !== '--chat' ||
+      (worker && args.at(-1) !== '--worker') ||
+      !(flags.length === 1 || (flags.length === 3 && flags[1] === '--db')))
+  )
     throw Error()
   if ((session || args.includes('--detach')) && !worker) return background(args)
   const mode = args.includes('--demo')
@@ -196,41 +248,58 @@ async function start() {
     if (!session && worker && process.connected) process.send({ text })
   }
   let previous
-  const view = await revision(
-    options,
-    ({ phase, examples, catalog, read }) => {
-      if (previous === phase) return
-      previous = phase
-      const text =
-        phase +
-        (examples
-          ? ' · фрагменты ' + examples + ' · описания ' + catalog
-          : read
-            ? ' · диалоги ' + read
-            : '')
-      if (worker) status(text)
-      else console.error(text)
+  async function run(publish) {
+    const view = await revision(
+      options,
+      (event) => {
+        publish(event)
+        const { phase, examples, catalog, read } = event
+        if (previous === phase) return
+        previous = phase
+        const text =
+          phase +
+          (examples
+            ? ' · фрагменты ' + examples + ' · описания ' + catalog
+            : read
+              ? ' · диалоги ' + read
+              : '')
+        if (worker) status(text)
+        else console.error(text)
+      },
+      ctrl.signal,
+    )
+    ctrl.signal.throwIfAborted()
+    const report = view()
+    const summary = report.error
+      ? 'Только локальная статистика. ' + report.error
+      : report.model
+        ? 'Анализ завершён. Выводов: ' + report.findings.length + '.'
+        : options.model || session
+          ? 'Мало подходящих фрагментов для ИИ. Готова локальная статистика.'
+          : 'Отчёт готов.'
+    if (session) {
+      if (!published)
+        options.publish(
+          'skill-51:session:status\nНе используй инструменты. Передай только статус. ' +
+            summary,
+        )
+    } else if (worker) status(summary)
+    else console.error(summary)
+    return view
+  }
+  const { server, token } = serve({
+    run: async (publish) => {
+      try {
+        return await run(publish)
+      } catch (e) {
+        if (session && !published && process.connected)
+          options.publish(
+            'Не используй инструменты. Не удалось прочитать историю для /51.',
+          )
+        throw e
+      }
     },
-    ctrl.signal,
-  )
-  ctrl.signal.throwIfAborted()
-  const report = view()
-  const summary = report.error
-    ? 'Только локальная статистика. ' + report.error
-    : report.model
-      ? 'Анализ завершён. Выводов: ' + report.findings.length + '.'
-      : options.model || session
-        ? 'Мало подходящих фрагментов для ИИ. Готова локальная статистика.'
-        : 'Отчёт готов.'
-  if (session) {
-    if (!published)
-      options.publish(
-        'skill-51:session:status\nНе используй инструменты. Передай только статус. ' +
-          summary,
-      )
-  } else if (worker) status(summary)
-  else console.error(summary)
-  const { server, token } = serve({ view })
+  })
   server.listen(0, '127.0.0.1', async () => {
     const url = 'http://127.0.0.1:' + server.address().port + '/#' + token
     if (!worker)
@@ -242,11 +311,12 @@ async function start() {
         process.send({
           done: true,
           text: ok
-            ? 'Готовый отчёт передан браузеру.'
+            ? 'Браузер открыт. Ход анализа виден на странице.'
             : 'Не удалось открыть браузер на компьютере OpenCode.',
         })
       }
-      if (!ok && worker) server.close()
+      if (!ok && worker && !session) server.close()
+      if (!ok && session) server.close()
     } else if (worker) server.close()
   })
 }

@@ -204,7 +204,7 @@ test('full catalogue without pagination and partial synthetic histories', async 
     Array.from({ length: 105 }, (_, i) => session('item' + i, turn(a))),
     Array.from({ length: 61 }, (_, i) => ({ ...catalog[0], name: 'item' + i })),
   )
-  assert.equal(r.sample.examples.length, 48)
+  assert.equal(r.sample.examples.length, 105)
   assert.equal(r.sample.catalog.length, 61)
   assert.equal(r.skills.length, 61)
   const demo = await scan({ mode: 'demo' })

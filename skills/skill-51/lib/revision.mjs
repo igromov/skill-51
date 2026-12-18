@@ -1,6 +1,6 @@
 import { chat } from './chat.mjs'
 import { connect, errors, identifier } from './opencode.mjs'
-import { prepare, validate } from './report.mjs'
+import { prepare, validate, representatives } from './report.mjs'
 import { demoReport } from './demo.mjs'
 import { scan } from './scan.mjs'
 
@@ -27,22 +27,38 @@ export function packet(report, context, inChat = false) {
     if (used[i]) ordered.push(used[i])
     if (idle[i]) ordered.push(idle[i])
   }
-  let n = examples.length,
-    k = Math.min(ordered.length, 1200)
-  while (n >= 2) {
+  function fit(n, k) {
     try {
+      const entries = representatives(examples, n)
       const input = prepare(
         report,
-        [...examples.slice(0, n), ...ordered.slice(0, k)],
+        [...entries, ...ordered.slice(0, k)],
         inChat,
       )
       if (input.prompt.length <= limit) return input
     } catch (e) {
       if (e.message !== 'large') throw e
     }
-    if (n > 12 || !k) n = Math.max(1, Math.floor(n * 0.8))
-    else k = Math.floor(k * 0.8)
   }
+  // Start with the complete catalogue and every eligible turn. Reduce the
+  // selection only when the actual serialized prompt doesn't fit.
+  let k = Math.min(ordered.length, 1200)
+  const all = fit(examples.length, k)
+  if (all) return all
+  const baseline = Math.min(12, examples.length)
+  while (k > 0 && !fit(baseline, k)) k = Math.floor(k * 0.85)
+  let lo = 2,
+    hi = examples.length,
+    best
+  while (lo <= hi) {
+    const n = Math.floor((lo + hi) / 2)
+    const input = fit(n, k)
+    if (input) {
+      best = input
+      lo = n + 1
+    } else hi = n - 1
+  }
+  if (best) return best
   throw Error('large')
 }
 
@@ -53,12 +69,37 @@ export async function revision(
 ) {
   const filtered = await scan(options, emit)
   const report = filtered({})
-  const view = ({ days = 0, exclude = [] } = {}) =>
-    days || exclude.length
-      ? { ...filtered({ days, exclude }), filtered: true }
-      : report
+  let last, signature
+  const view = ({ days = 0, exclude = [] } = {}) => {
+    if (!days && !exclude.length) return report
+    const key = JSON.stringify([days, exclude])
+    if (signature !== key) {
+      last = { ...filtered({ days, exclude }), filtered: true }
+      signature = key
+    }
+    return last
+  }
   const { sample } = report
   report.findings = []
+  function track(input) {
+    const { examples, catalog } = input.data
+    const chats = [...new Set(examples.map((e) => e.chat))]
+    report.coverage = {
+      examples: examples.length,
+      catalog: catalog.length,
+      chats,
+      turns: examples.map((e) => [e.chat, e.order]),
+      available: report.eligibleDialogs,
+      eligibleCatalog: sample.catalog.length,
+    }
+    emit({
+      stage: 'model',
+      phase: 'Жду ответ модели',
+      examples: examples.length,
+      dialogs: chats.length,
+      catalog: catalog.length,
+    })
+  }
   if (options.mode === 'demo') {
     Object.assign(
       report,
@@ -70,13 +111,19 @@ export async function revision(
     if (sample.examples.length < 2) return view
     try {
       const input = packet(report, undefined, true)
-      const result = await chat(input, options.publish)
+      const result = await chat(
+        input,
+        (text) => {
+          options.publish(text)
+          track(input)
+        },
+        {
+          onReply: () =>
+            emit({ stage: 'validate', phase: 'Проверяю рекомендации' }),
+        },
+      )
       Object.assign(report, result, {
         model: 'Текущий чат',
-        coverage: {
-          examples: input.data.examples.length,
-          catalog: input.data.catalog.length,
-        },
       })
     } catch (err) {
       report.error = Object.hasOwn(errors, err.message)
@@ -93,7 +140,7 @@ export async function revision(
   const deadline = setTimeout(abort, 240000)
   let client
   try {
-    emit({ phase: 'Проверяю модель OpenCode' })
+    emit({ stage: 'connect', phase: 'Проверяю модель OpenCode' })
     client = await connect(ctrl.signal, options.env)
     const selected = await client.resolveModel(options.model)
     const { prompt, data } = packet(report, selected.context)
@@ -102,17 +149,8 @@ export async function revision(
       '/' +
       selected.id +
       (selected.variant ? '#' + selected.variant : '')
-    report.coverage = {
-      examples: data.examples.length,
-      catalog: data.catalog.length,
-    }
-    const raw = await client.generate(selected, prompt, () =>
-      emit({
-        phase: 'Анализирую загрузки и пересечения скиллов',
-        ...report.coverage,
-      }),
-    )
-    emit({ phase: 'Проверяю выводы и ссылки на примеры' })
+    const raw = await client.generate(selected, prompt, () => track({ data }))
+    emit({ stage: 'validate', phase: 'Проверяю рекомендации' })
     try {
       Object.assign(report, validate(raw, data))
     } catch {

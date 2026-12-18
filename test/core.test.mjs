@@ -14,7 +14,7 @@ import {
 import { scan } from '../skills/skill-51/lib/scan.mjs'
 import { analyze } from '../skills/skill-51/lib/analyze.mjs'
 
-import { revision } from '../skills/skill-51/lib/revision.mjs'
+import { revision, packet } from '../skills/skill-51/lib/revision.mjs'
 import { serve } from '../skills/skill-51/start.mjs'
 
 const now = Date.now(),
@@ -288,5 +288,13 @@ test('10k SQLite sessions with 20k messages', (t) => {
   assert.equal(result.dialogs, 10000)
   assert.equal(result.loads, 10000)
   assert.equal(result.eligible, 10000)
-  assert.equal(result.sample.examples.length, 48)
+  assert.equal(result.inspect('directory').length, 10000)
+  assert.equal(result.eligibleDialogs, 10000)
+  const { prompt, data } = packet(result, undefined, true)
+  assert.ok(prompt.length <= 32000)
+  assert.ok(data.examples.length > 48)
+  assert.ok(data.examples.length < 10000)
+  assert.ok(data.examples.some((e) => e.chat === 'D1'))
+  assert.ok(data.examples.some((e) => e.chat === 'D10000'))
+  assert.equal(JSON.parse(prompt.split('\n').at(-1)).totals.dialogs, 10000)
 })

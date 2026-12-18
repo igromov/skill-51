@@ -78,7 +78,11 @@ const topics = [
   ['onboarding', 'План адаптации сотрудника'],
   ['weekly', 'Недельная сводка команды'],
 ]
-export const demoCatalog = topics.map(([name, desc]) => ({ name, desc }))
+export const demoCatalog = topics.map(([name, desc]) => ({
+  name,
+  desc,
+  source: 'demo',
+}))
 export function* demo(now = Date.now()) {
   const projects = ['Маяк', 'Орбита', 'Спутник']
   let id = 0
@@ -120,7 +124,30 @@ export function* demo(now = Date.now()) {
         time: { created: time.created + 45000 },
       })
     }
-    return normalize({ id: String(++id), directory: project }, messages, 'Демо')
+    return normalize(
+      {
+        id: String(++id),
+        directory: project,
+        title: [
+          'Контракт API',
+          'Сценарии формы',
+          'Изменения в релизе',
+          'Запросы к отчёту',
+          'Дефект на стенде',
+          'Критерии приёмки',
+          'Диагностика ошибок',
+          'Доступность',
+          'Перенос данных',
+          'Ретроспектива',
+          'Пиковая нагрузка',
+        ][topics.findIndex((t) => t[0] === name)]?.concat(
+          ' · ',
+          text.match(/в разделе ([а-яё]+)/i)?.[1] || project,
+        ),
+      },
+      messages,
+      'Демо',
+    )
   }
   const rules = [
     'В конце всегда давай таблицу рисков с вероятностью и влиянием',

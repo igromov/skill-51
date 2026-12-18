@@ -60,7 +60,8 @@ test('100 eligible descriptions in one request, smaller contexts keep both used 
   )
   const data = packet(r, 128000).data
   assert.equal(data.catalog.length, 100)
-  assert.equal(data.examples.length, 48)
+  assert.equal(data.examples.length, 50)
+  assert.equal(new Set(data.examples.map((e) => e.chat)).size, 50)
   const small = packet(r, 14000)
   assert.ok(small.prompt.length <= 12200)
   assert.ok(

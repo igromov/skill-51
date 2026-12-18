@@ -3,70 +3,79 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>51 · Отчёт OpenCode</title>
+    <title>Ревизия скиллов · /51</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/style.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
     <header>
-      <div class="wrap row">
-        <div class="brand">
-          <b>51</b>
-          <h1>Отчёт OpenCode</h1>
-        </div>
-        <span id="label">Локально</span>
-        <div class="filters row">
-          <div id="period" aria-label="Период" role="group"></div>
-          <button id="projects">Проекты</button>
+      <div class="wrap line">
+        <div class="brand"><span>/</span>51</div>
+        <h1>Ревизия скиллов</h1>
+        <span id="source" class="tag"></span>
+        <div id="actions" class="line" hidden>
+          <span id="range"></span>
+          <button id="scope" class="link">Источник и охват</button>
         </div>
       </div>
     </header>
     <main class="wrap">
-      <p id="progress" role="status">Открываю отчёт…</p>
+      <section id="progress" aria-labelledby="phase">
+        <div id="stage"></div>
+        <h2 id="phase" role="status">Открываю историю</h2>
+        <progress id="meter" aria-label="Прочитано диалогов"></progress>
+        <p id="figures"></p>
+        <div id="first"></div>
+      </section>
       <div id="content" hidden>
-        <div class="coverage row">
-          <div id="stats"></div>
-          <button id="info" class="link">Как считали</button>
-        </div>
-        <p id="notes" hidden></p>
-        <section id="report" aria-label="Разбор"></section>
-        <section class="inventory">
-          <div class="row heading">
-            <h2>Скиллы <span id="amount"></span></h2>
-            <div class="row tools">
-              <label><input id="unused" type="checkbox" /> Без загрузок</label
-              ><input
-                id="search"
-                type="search"
-                placeholder="Поиск по скиллам"
-                aria-label="Поиск по названию и описанию"
-              />
+        <div id="summary" class="line"></div>
+        <div id="notes" hidden></div>
+        <section id="review" aria-label="Рекомендации"></section>
+        <section id="inventory" aria-labelledby="tableTitle">
+          <div class="heading line">
+            <h2 id="tableTitle">Скиллы <span id="amount"></span></h2>
+            <div
+              class="segment"
+              id="status"
+              role="group"
+              aria-label="Фильтр по загрузкам"
+            ></div>
+            <div class="filters line">
+              <select id="period" aria-label="Период для таблицы">
+                <option value="0">Всё время</option>
+                <option value="7">7 дней</option>
+                <option value="30">30 дней</option>
+                <option value="90">90 дней</option>
+              </select>
+              <button id="projects">Проекты</button>
+              <label class="search"
+                ><input
+                  type="search"
+                  id="search"
+                  placeholder="Поиск скиллов"
+                  aria-label="Поиск по скиллам"
+              /></label>
             </div>
           </div>
+          <div id="filter-note" class="line" hidden></div>
           <table>
             <thead>
-              <tr>
-                <th>Название</th>
-                <th>Загрузки</th>
-                <th>Диалоги</th>
-                <th>Ошибки</th>
-                <th>Последняя загрузка</th>
-                <th aria-label="Открыть"></th>
-              </tr>
+              <tr id="columns"></tr>
             </thead>
             <tbody></tbody>
           </table>
-          <p id="empty" hidden></p>
+          <div id="empty" hidden></div>
         </section>
       </div>
     </main>
     <dialog id="modal" aria-labelledby="modalTitle">
-      <div class="row top">
+      <div class="top line">
+        <button id="back" class="icon" aria-label="Назад"></button>
         <h2 id="modalTitle"></h2>
-        <button id="close" aria-label="Закрыть">×</button>
+        <button id="close" class="icon" aria-label="Закрыть"></button>
       </div>
-      <div class="body" id="body"></div>
+      <div id="body"></div>
       <div id="bottom"></div>
     </dialog>
   </body>

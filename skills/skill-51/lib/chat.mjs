@@ -103,7 +103,7 @@ export function parseReply(text, data) {
 export async function chat(
   input,
   publish,
-  { file = defaultDB, timeout = 300000 } = {},
+  { file = defaultDB, timeout = 300000, onReply = () => {} } = {},
 ) {
   const marker = 'skill-51:chat:' + randomBytes(16).toString('hex')
   const started = Date.now()
@@ -117,6 +117,7 @@ export async function chat(
       const text = reply?.()
       if (text !== undefined) {
         try {
+          onReply()
           return parseReply(text, input.data)
         } catch {
           throw Error('schema')

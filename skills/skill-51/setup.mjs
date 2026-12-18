@@ -14,6 +14,7 @@ const config = resolve(
 const managed = join(config, 'skills', 'skill-51')
 const canonical = join(home, '.agents', 'skills', 'skill-51')
 const command = join(config, 'commands', '51.md')
+const archiveCommand = join(config, 'commands', '51-archive.md')
 const receipt = '.skill-51.sha256'
 const v4Files = [
   'SKILL.md',
@@ -104,7 +105,7 @@ function v5CommandBody(target) {
   ].join('\n')
 }
 
-function commandBody(target) {
+function commandBody(target, archive) {
   const flag = process.execArgv.includes('--experimental-sqlite')
     ? ' --experimental-sqlite'
     : ''
@@ -116,10 +117,16 @@ function commandBody(target) {
   const launch = runtime + flag + ' ' + shellPath(join(target, 'start.mjs'))
   return [
     '---',
-    'description: Ревизия скиллов · фрагменты истории сохранятся в этом чате',
+    archive
+      ? 'description: Ревизия архива · фрагменты старых диалогов сохранятся в этом чате'
+      : 'description: Ревизия скиллов · фрагменты истории сохранятся в этом чате',
     'subagent: false',
     '---',
-    '!\x60' + launch + ' --chat\x60',
+    '!\x60' +
+      launch +
+      ' --chat' +
+      (archive ? ' --db ' + shellPath(archive) : '') +
+      '\x60',
     '',
   ].join('\n')
 }
@@ -157,6 +164,46 @@ function locate() {
   return found[0] || managed
 }
 
+// No user arguments in the shell template. The user binds one local file
+// explicitly; /51 itself always reads the active OpenCode profile.
+function ownArchive(target) {
+  if (!stat(archiveCommand)?.isFile()) return false
+  const body = read(archiveCommand)
+  const file = body.match(/ --chat --db "([^"\n]+)"\x60/)?.[1]
+  if (!file) return false
+  try {
+    return body === commandBody(target, file)
+  } catch {
+    return false
+  }
+}
+function archiveShortcut(file) {
+  const target = locate()
+  if (!file) {
+    if (!stat(archiveCommand)) return 'Ярлык /51-archive отсутствует.'
+    if (!ownArchive(target))
+      fail('Команда /51-archive изменена. Оставляю её без изменений.')
+    fs.unlinkSync(archiveCommand)
+    return 'Ярлык /51-archive удалён. Архив сохранён.'
+  }
+  apply('--check')
+  if (/^[\\/]{2}/.test(file)) fail('Выберите локальный файл opencode.db.')
+  let path = resolve(file)
+  if (stat(path)?.isDirectory()) path = join(path, 'opencode.db')
+  if (!stat(path)?.isFile() || !/[\\/]opencode\.db$/i.test(path))
+    fail('Укажите локальный файл opencode.db или папку с ним.')
+  if (stat(join(config, 'command', '51-archive.md')))
+    fail('Есть другая команда /51-archive.')
+  const expected = commandBody(target, path)
+  if (stat(archiveCommand)) {
+    if (!ownArchive(target) || read(archiveCommand) !== expected)
+      fail(
+        'Команда /51-archive занята. Для смены архива сначала выполните --remove-archive.',
+      )
+  } else fs.writeFileSync(archiveCommand, expected, { flag: 'wx', mode: 0o600 })
+  return 'Перезапустите OpenCode. /51-archive отправит отфильтрованные фрагменты из архива в текущий чат. Команда /51 работает как прежде.'
+}
+
 function apply(mode) {
   const remove = mode === '--remove',
     check = mode === '--check',
@@ -183,12 +230,14 @@ function apply(mode) {
   if (previous !== null && previous !== expected && !legacy && !oldShortcut)
     fail('Команда /51 уже существует или изменена. Оставляю её без изменений.')
   if (mode === '--remove-command') {
+    if (ownArchive(target)) fs.unlinkSync(archiveCommand)
     if (previous === expected || oldShortcut) fs.unlinkSync(command)
     return 'Ярлык /51 удалён. Скилл сохранён.'
   }
   if (stat(join(config, 'command', '51.md')))
     fail('Обнаружена другая команда в command/51.md.')
   if (remove && !exists) {
+    if (ownArchive(target)) fs.unlinkSync(archiveCommand)
     if (previous === expected || oldShortcut) fs.unlinkSync(command)
     return 'Установка отсутствует.'
   }
@@ -242,7 +291,8 @@ function apply(mode) {
   const stage = fs.mkdtempSync(join(config, '.skill-51-'))
   const next = join(stage, 'next'),
     backup = join(stage, 'old'),
-    oldCommand = join(stage, '51.md')
+    oldCommand = join(stage, '51.md'),
+    oldArchive = join(stage, '51-archive.md')
   let installed = false,
     added = false
   try {
@@ -259,6 +309,7 @@ function apply(mode) {
     if (!remove) fs.mkdirSync(dirname(command), { recursive: true })
     if (previous !== null && (remove || legacy || oldShortcut))
       fs.renameSync(command, oldCommand)
+    if (remove && ownArchive(target)) fs.renameSync(archiveCommand, oldArchive)
     if (exists && (remove || replace)) fs.renameSync(managed, backup)
     if (replace) {
       fs.renameSync(next, managed)
@@ -278,9 +329,10 @@ function apply(mode) {
     if (installed) fs.renameSync(managed, next)
     if (stat(backup)) fs.renameSync(backup, managed)
     if (stat(oldCommand)) fs.renameSync(oldCommand, command)
+    if (stat(oldArchive)) fs.renameSync(oldArchive, archiveCommand)
     throw err
   } finally {
-    if (!stat(backup) && !stat(oldCommand))
+    if (!stat(backup) && !stat(oldCommand) && !stat(oldArchive))
       fs.rmSync(stage, { recursive: true, force: true })
   }
   if (stat(stage)) fs.rmSync(stage, { recursive: true, force: true })
@@ -294,6 +346,13 @@ export function run(args, repo = false) {
     const mode = args[0] || (repo ? 'install' : '--check')
     const allowed = ['--check', '--command', '--remove-command', '--remove']
     if (repo) allowed.push('install')
+    if (
+      (mode === '--archive' && args.length === 2 && args[1]) ||
+      (mode === '--remove-archive' && args.length === 1)
+    ) {
+      console.log(archiveShortcut(args[1]))
+      return
+    }
     if (args.length > 1 || !allowed.includes(mode))
       fail('Неизвестный режим установки.')
     if (!process.getBuiltinModule('node:sqlite'))

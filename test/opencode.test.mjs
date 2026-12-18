@@ -168,6 +168,25 @@ test(
       encoding: 'utf8',
     })
     assert.equal(install.status, 0, install.stderr)
+    const archive = join(root, 'Old machine')
+    mkdirSync(archive)
+    const snapshot = new DatabaseSync(join(archive, 'opencode.db'))
+    snapshot.exec(`
+      PRAGMA journal_mode=WAL;
+      CREATE TABLE session_v2(id TEXT PRIMARY KEY,title TEXT,directory TEXT,time_created INT);
+      CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INT,time_created INT,data TEXT);
+      INSERT INTO session_v2 VALUES ('a','LOCAL_ONLY','/Users/sample/INTERNAL_OWNER',123),('b','LOCAL_ONLY','/Users/sample/INTERNAL_OWNER',456);
+      INSERT INTO session_message VALUES ('m1','a','user',1,123,'{"text":"Для архива сопоставь экраны и требования"}'),('m2','b','user',1,456,'{"text":"Проверь макет по условиям задачи"}');
+    `)
+    snapshot.close()
+    for (const f of ['memory.json', 'settings.json', 'preferences.json'])
+      writeFileSync(join(archive, f), '{"test":"MUST_NOT_USE"}')
+    const bind = spawnSync(
+      process.execPath,
+      ['install.mjs', '--archive', archive],
+      { env, encoding: 'utf8' },
+    )
+    assert.equal(bind.status, 0, bind.stderr)
     const start = join(dir, 'skills/skill-51/start.mjs')
     const source = readFileSync(start, 'utf8')
     // Observe the browser handoff in this disposable installation, without opening a window.
@@ -178,9 +197,10 @@ test(
         `async function openBrowser(url){
       const u=new URL(url)
       const res=await fetch(u.origin+'/scan',{method:'POST',headers:{'X-Key':u.hash.slice(1)},body:JSON.stringify({days:0,exclude:[]})})
-      const {report}=JSON.parse(await res.text())
+      const progress=(await res.text()).trim().split('\\n').map(s=>JSON.parse(s))
+      const {report}=progress.at(-1)
       const fs=await import('node:fs')
-      fs.writeFileSync(new URL('./handoff.json',import.meta.url),JSON.stringify({model:report.model,count:report.findings.length,error:report.error}))
+      fs.writeFileSync(new URL('./handoff.json',import.meta.url),JSON.stringify({model:report.model,count:report.findings.length,error:report.error,dialogs:report.coverage?.chats.length,source:report.stats.source,progress:progress.some(x=>x.stage==='model'&&x.examples===2)}))
       return false
     }
     function background`,
@@ -215,6 +235,9 @@ test(
       assert.deepEqual(JSON.parse(readFileSync(reportFile, 'utf8')), {
         model: 'Текущий чат',
         count: 1,
+        dialogs: 2,
+        source: 'local',
+        progress: true,
       })
       return
     }
@@ -300,7 +323,13 @@ test(
       } catch {}
     }
 
-    assert.deepEqual(report, { model: 'Текущий чат', count: 1 })
+    assert.deepEqual(report, {
+      model: 'Текущий чат',
+      count: 1,
+      dialogs: 2,
+      source: 'local',
+      progress: true,
+    })
     await delay(400)
     assert.equal(requests.length, 3)
     const q = requests.at(-1)
@@ -331,6 +360,35 @@ test(
     } finally {
       db.close()
     }
+    // The command must source the archived data but watch for its answer
+    // in the actual active chat. Only the two synthetic prompts leave the archive.
+    rmSync(reportFile)
+    const review = await session()
+    assert.ok(
+      (await api(review + '/command', { name: '51-archive', text: '' })).ok,
+    )
+    for (let i = 0; i < 70; i++) {
+      await delay(200)
+      try {
+        report = JSON.parse(readFileSync(reportFile, 'utf8'))
+        break
+      } catch {}
+    }
+    assert.deepEqual(report, {
+      model: 'Текущий чат',
+      count: 1,
+      dialogs: 2,
+      source: 'archive',
+      progress: true,
+    })
+    assert.equal(requests.length, 4)
+    const archived = requests.at(-1).body.messages.at(-1).content
+    assert.match(archived, /Для архива сопоставь/)
+    assert.doesNotMatch(
+      archived,
+      /Сопоставь макет|INTERNAL_OWNER|Old machine|LOCAL_ONLY|MUST_NOT_USE|127[.]0[.]0[.]1|opencode[.]db|apiKey|baseURL/,
+    )
+    assert.ok(!archived.includes(root) && !archived.includes(key))
     stop()
   },
 )

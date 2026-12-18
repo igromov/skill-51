@@ -5,12 +5,17 @@ import fs from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
-import { normalize, catalog, database, scrub } from '../lib/history.mjs'
-import { scan } from '../lib/scan.mjs'
-import { analyze } from '../lib/analyze.mjs'
-import { match, suggest, compareTerms } from '../web/match.js'
-import { markdown, template } from '../web/draft.js'
-import { serve } from '../start.mjs'
+import {
+  normalize,
+  catalog,
+  database,
+  scrub,
+} from '../skills/skill-51/lib/history.mjs'
+import { scan } from '../skills/skill-51/lib/scan.mjs'
+import { analyze } from '../skills/skill-51/lib/analyze.mjs'
+import { match, suggest, compareTerms } from '../skills/skill-51/web/match.js'
+import { markdown, template } from '../skills/skill-51/web/draft.js'
+import { serve } from '../skills/skill-51/start.mjs'
 
 const now = Date.now(),
   time = { created: now }
@@ -252,9 +257,22 @@ test('loopback server requires its key, rejects foreign origins and unknown path
 test('install twice, refuse collision without changing files', (t) => {
   const dir = temp(t)
   const install = () =>
-    spawnSync(process.execPath, ['install.mjs'], {
-      env: { ...process.env, OPENCODE_CONFIG_DIR: dir },
-    })
+    spawnSync(
+      process.execPath,
+      [
+        ...process.execArgv.filter((x) => x === '--experimental-sqlite'),
+        'install.mjs',
+      ],
+      {
+        env: {
+          ...process.env,
+          HOME: dir,
+          USERPROFILE: dir,
+          XDG_CONFIG_HOME: dir,
+          OPENCODE_CONFIG_DIR: dir,
+        },
+      },
+    )
   assert.equal(install().status, 0)
   assert.equal(install().status, 0)
   const file = join(dir, 'commands', '51.md')

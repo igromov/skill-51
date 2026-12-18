@@ -1,0 +1,241 @@
+import fs from 'node:fs'
+import { createHash } from 'node:crypto'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const self = fileURLToPath(import.meta.url)
+const source = dirname(self)
+const home = homedir()
+const config = resolve(
+  process.env.OPENCODE_CONFIG_DIR ||
+    join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode'),
+)
+const managed = join(config, 'skills', 'skill-51')
+const canonical = join(home, '.agents', 'skills', 'skill-51')
+const command = join(config, 'commands', '51.md')
+const receipt = '.skill-51.sha256'
+const files = [
+  'SKILL.md',
+  'setup.mjs',
+  'start.mjs',
+  'package.json',
+  'lib/analyze.mjs',
+  'lib/demo.mjs',
+  'lib/history.mjs',
+  'lib/scan.mjs',
+  'web/app.js',
+  'web/draft.js',
+  'web/index.html',
+  'web/match.js',
+  'web/style.css',
+]
+const stat = (path) => fs.lstatSync(path, { throwIfNoEntry: false })
+const hash = (text) => createHash('sha256').update(text).digest('hex')
+const fail = (message) => {
+  throw new Error(message)
+}
+function read(path) {
+  if (!stat(path)?.isFile())
+    fail('Файл отсутствует или заменён ссылкой: ' + path)
+  return fs.readFileSync(path, 'utf8').replaceAll('\r\n', '\n')
+}
+function digest(dir) {
+  return hash(
+    JSON.stringify(files.map((file) => [file, read(join(dir, file))])),
+  )
+}
+function verifyInventory(dir, expected) {
+  function visit(base) {
+    for (const entry of fs.readdirSync(join(dir, base), {
+      withFileTypes: true,
+    })) {
+      const key = base + entry.name
+      if (entry.isDirectory() && expected.some((f) => f.startsWith(key + '/')))
+        visit(key + '/')
+      else if (!entry.isFile() || !expected.includes(key))
+        fail('Есть посторонние файлы или ссылки. Оставляю папку без изменений.')
+    }
+  }
+  visit('')
+}
+function shellPath(raw) {
+  const value = raw.replaceAll('\\', '/')
+  if (!/^[\p{L}\p{N} :_./()+-]+$/u.test(value))
+    fail('Для /51 нужен путь без специальных символов оболочки.')
+  return '"' + value + '"'
+}
+function commandBody(target) {
+  const flag = process.execArgv.includes('--experimental-sqlite')
+    ? ' --experimental-sqlite'
+    : ''
+  const launch =
+    'node' + flag + ' ' + shellPath(join(target, 'start.mjs')) + ' --detach'
+  return (
+    '---\ndescription: Открыть локальную карту скиллов OpenCode · skill-51\n---\n!\x60' +
+    launch +
+    '\x60\nОтветь одной строкой о запуске. Не читай историю, настройки или файлы и не запускай другие инструменты.\n'
+  )
+}
+
+// Recognise only the exact 0.1.0 generated pair, apart from the two absolute paths.
+function legacyPair(dir) {
+  const skill = join(dir, 'SKILL.md')
+  if (!stat(command)?.isFile() || !stat(skill)?.isFile()) return false
+  const a = read(command),
+    b = read(skill)
+  const line = a.match(
+    /!\x60((?:node|"[^"\n]+")(?: --experimental-sqlite)? "[^"\n]+\/start\.mjs" --detach)\x60/,
+  )?.[1]
+  return (
+    line &&
+    hash(a.replace(line, 'LAUNCH')) ===
+      '831becca1714bf899818249159d5a0b469c91a073562b943b1d8195efce9ed0d' &&
+    hash(b.replace(line, 'LAUNCH')) ===
+      'b8deabcc44019e0964e7df157ce8d73ad38c4c41c92ff7c0b9442b73b3a6985a'
+  )
+}
+
+function locate() {
+  const paths = [
+    canonical,
+    managed,
+    join(config, 'skill', 'skill-51'),
+    join(home, '.claude', 'skills', 'skill-51'),
+  ]
+  const found = paths.filter((p) => stat(p))
+  if (new Set(found.map((p) => fs.realpathSync(p))).size > 1)
+    fail('Найдено несколько установок skill-51. Сначала устраните дубликаты.')
+  if (found[0] && ![managed, canonical].includes(found[0]))
+    fail('Уже есть другая установка skill-51.')
+  return found[0] || managed
+}
+
+function apply(mode) {
+  const remove = mode === '--remove',
+    check = mode === '--check',
+    shortcut = mode === '--command'
+  const target = locate()
+  const exists = !!stat(target)
+  const previous = stat(command) ? read(command) : null
+  const expected = commandBody(target)
+  const owned = target === managed && exists && !!stat(join(target, receipt))
+  const legacy =
+    target === managed &&
+    exists &&
+    !owned &&
+    mode === 'install' &&
+    legacyPair(target)
+  if (previous !== null && previous !== expected && !legacy)
+    fail('Команда /51 уже существует или изменена. Оставляю её без изменений.')
+  if (mode === '--remove-command') {
+    if (previous === expected) fs.unlinkSync(command)
+    return 'Ярлык /51 удалён. Скилл сохранён.'
+  }
+  if (stat(join(config, 'command', '51.md')))
+    fail('Обнаружена другая команда в command/51.md.')
+  if (remove && !exists) {
+    if (previous === expected) fs.unlinkSync(command)
+    return 'Установка отсутствует.'
+  }
+  if ((check || shortcut) && !exists) fail('Сначала установите skill-51.')
+  if (exists && !stat(target).isDirectory() && !stat(target).isSymbolicLink())
+    fail('Путь скилла занят.')
+  if (owned || legacy) {
+    if (stat(target).isSymbolicLink())
+      fail('Управляемая папка заменена ссылкой.')
+    verifyInventory(target, legacy ? ['SKILL.md'] : [...files, receipt])
+    if (owned && digest(target) !== read(join(target, receipt)).trim())
+      fail(
+        'Установленные файлы изменены вручную. Сохраните изменения отдельно.',
+      )
+  } else if (exists) {
+    if (remove)
+      fail(
+        'Эта установка принадлежит другому установщику. Используйте Skills CLI.',
+      )
+    if (digest(target) !== digest(source))
+      fail(
+        'Уже есть другая версия skill-51. Обновите её исходным установщиком.',
+      )
+  }
+  if (check) {
+    if (previous !== expected || digest(target) !== digest(source))
+      fail('Комплект или /51 отличается от ожидаемой версии.')
+    return 'Проверено: skill-51, файлы отчёта и /51 на месте.'
+  }
+  const replace =
+    mode === 'install' &&
+    (!exists || legacy || (owned && digest(source) !== digest(target)))
+  if (!remove && !replace && previous === expected)
+    return 'Скилл и /51 уже установлены.'
+  fs.mkdirSync(config, { recursive: true })
+  const stage = fs.mkdtempSync(join(config, '.skill-51-'))
+  const next = join(stage, 'next'),
+    backup = join(stage, 'old'),
+    oldCommand = join(stage, '51.md')
+  let installed = false,
+    added = false
+  try {
+    if (replace) {
+      for (const file of files) {
+        const dest = join(next, file)
+        fs.mkdirSync(dirname(dest), { recursive: true })
+        fs.writeFileSync(dest, read(join(source, file)), { flag: 'wx' })
+      }
+      if (digest(next) !== digest(source)) fail('Ошибка копирования скилла.')
+      fs.writeFileSync(join(next, receipt), digest(next) + '\n', { flag: 'wx' })
+      fs.mkdirSync(dirname(managed), { recursive: true })
+    }
+    if (!remove) fs.mkdirSync(dirname(command), { recursive: true })
+    if (previous !== null && (remove || legacy))
+      fs.renameSync(command, oldCommand)
+    if (exists && (remove || replace)) fs.renameSync(managed, backup)
+    if (replace) {
+      fs.renameSync(next, managed)
+      installed = true
+    }
+    if (!remove && (previous === null || legacy)) {
+      fs.writeFileSync(command, expected, { flag: 'wx' })
+      added = true
+    }
+    if (
+      !remove &&
+      (read(command) !== expected || digest(target) !== digest(source))
+    )
+      fail('Проверка установки не пройдена.')
+  } catch (err) {
+    if (added) fs.unlinkSync(command)
+    if (installed) fs.renameSync(managed, next)
+    if (stat(backup)) fs.renameSync(backup, managed)
+    if (stat(oldCommand)) fs.renameSync(oldCommand, command)
+    throw err
+  } finally {
+    if (!stat(backup) && !stat(oldCommand))
+      fs.rmSync(stage, { recursive: true, force: true })
+  }
+  if (stat(stage)) fs.rmSync(stage, { recursive: true, force: true })
+  return remove
+    ? 'Скилл и /51 удалены.'
+    : 'Готово. Перезапустите OpenCode и введите /51.'
+}
+
+export function run(args, repo = false) {
+  try {
+    const mode = args[0] || (repo ? 'install' : '--check')
+    const allowed = ['--check', '--command', '--remove-command', '--remove']
+    if (repo) allowed.push('install')
+    if (args.length > 1 || !allowed.includes(mode))
+      fail('Неизвестный режим установки.')
+    if (!process.getBuiltinModule('node:sqlite'))
+      fail('Для запуска нужен Node.js 24.')
+    console.log(apply(mode))
+  } catch (err) {
+    console.error(
+      err.code ? 'Не удалось завершить установку: ' + err.code : err.message,
+    )
+    process.exitCode = 1
+  }
+}
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === self)
+  run(process.argv.slice(2))

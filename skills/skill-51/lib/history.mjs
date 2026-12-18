@@ -58,7 +58,7 @@ export function normalize(info, messages, format) {
           prompt: prompt.slice(0, 320),
         })
     }
-    if (type === 'user') {
+    if (type === 'user' && !m.synthetic && !m.ignored) {
       prompt = scrub(
         m.text ??
           parts
@@ -73,7 +73,35 @@ export function normalize(info, messages, format) {
       push(m.skill || m.name, 'direct')
     } else if (type === 'assistant') {
       for (const p of parts) {
-        if (p.type !== 'tool' || (p.tool || p.name) !== 'skill') continue
+        if (p.type !== 'tool') continue
+        const tool = p.tool || p.name
+        if (tool !== 'skill') {
+          const status = p.state?.status ?? p.status
+          if (['completed', 'error', 'failed', 'success'].includes(status)) {
+            events.push({
+              kind: 'operation',
+              at:
+                p.time?.created || p.time_created || p.state?.time?.start || at,
+              tool: [
+                'read',
+                'edit',
+                'write',
+                'bash',
+                'grep',
+                'glob',
+                'webfetch',
+                'task',
+                'apply_patch',
+                'test',
+                'lsp',
+              ].includes(tool)
+                ? tool
+                : 'other',
+              failed: ['error', 'failed'].includes(status),
+            })
+          }
+          continue
+        }
         const state = p.state || {}
         const name =
           state.input?.id || state.input?.name || state.metadata?.name
@@ -149,13 +177,11 @@ export function* database(file, stats) {
           const extra = new Map()
           for (const row of split?.all(id) || []) {
             if (!extra.has(row.message_id)) extra.set(row.message_id, [])
-            extra
-              .get(row.message_id)
-              .push({
-                ...JSON.parse(row.data),
-                type: row.type,
-                time_created: row.time_created,
-              })
+            extra.get(row.message_id).push({
+              ...JSON.parse(row.data),
+              type: row.type,
+              time_created: row.time_created,
+            })
           }
           const list = []
           for (const row of inline.all(id)) {
@@ -169,7 +195,9 @@ export function* database(file, stats) {
               skill: m.skill,
               name: m.name,
               content: content.filter(
-                (p) => p.type === 'tool' && p.name === 'skill',
+                (p) =>
+                  p.type === 'tool' ||
+                  (row.type === 'user' && p.type === 'text'),
               ),
             })
           }
@@ -197,6 +225,7 @@ export function* database(file, stats) {
             if (r.data) {
               const p = JSON.parse(r.data)
               if (
+                p.type === 'tool' ||
                 p.tool === 'skill' ||
                 (r.role === 'user' && p.type === 'text')
               )

@@ -1,19 +1,26 @@
 import http from 'node:http'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { prepare, validate } from './lib/report.mjs'
+import { connect, errors } from './lib/opencode.mjs'
+import { demoReport } from './lib/demo.mjs'
 export function serve(options) {
   const token = randomBytes(24).toString('hex')
   const files = {
-    '/draft.js': ['draft.js', 'text/javascript'],
     '/': ['index.html', 'text/html'],
     '/app.js': ['app.js', 'text/javascript'],
-    '/match.js': ['match.js', 'text/javascript'],
+
     '/style.css': ['style.css', 'text/css'],
   }
-  let cache, timeout
+  let cache,
+    timeout,
+    current,
+    busy = false,
+    active
+  const hash = (s) => createHash('sha256').update(s).digest('hex')
   const server = http.createServer(async (req, res) => {
     const host = '127.0.0.1:' + server.address().port
     res.setHeader('Cache-Control', 'no-store')
@@ -21,7 +28,7 @@ export function serve(options) {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; img-src data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
+      "default-src 'self'; img-src data:; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
     )
     const reject = () => res.writeHead(403).end()
     if (
@@ -37,31 +44,136 @@ export function serve(options) {
     }
     if (
       req.method !== 'POST' ||
-      req.url !== '/scan' ||
+      !['/scan', '/models', '/preview', '/run', '/cancel'].includes(req.url) ||
       req.headers['x-key'] !== token
     )
       return reject()
-    let body = ''
-    for await (const b of req) {
-      body += b
-      if (body.length > 65536) return reject()
+    const emit = (data) => {
+      if (!res.destroyed) res.write(JSON.stringify(data) + '\n')
     }
+    const ctrl = new AbortController()
+    res.on('close', () => ctrl.abort())
+    let connection,
+      deadline,
+      locked = false
     try {
-      const { days, exclude, refresh } = JSON.parse(body)
-      if (![0, 7, 30, 90].includes(days) || !Array.isArray(exclude))
+      let body = ''
+      req.setEncoding('utf8')
+      for await (const b of req) {
+        body += b
+        if (body.length > 65536) return reject()
+      }
+      const input = JSON.parse(body)
+      const route = req.url
+      if (options.mode === 'demo' && ['/models', '/run'].includes(route))
         return reject()
       clearTimeout(timeout)
       timeout = setTimeout(() => server.close(), 1800000).unref()
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
-      const emit = (data) => res.write(JSON.stringify(data) + '\n')
-      const { scan } = await import('./lib/scan.mjs')
-      if (!cache || refresh) cache = scan(options, emit)
-      const report = await cache
-      emit({ report: report({ days, exclude }) })
-    } catch {
-      cache = null
+      if (route === '/cancel') {
+        if (
+          active &&
+          active.id === input.task &&
+          current?.version === input.version
+        ) {
+          active.controller.abort()
+          await active.finished
+        }
+        emit({ cancelled: true })
+        return
+      }
+      if (busy) throw Error('busy')
+      if (route === '/scan') {
+        const { days, exclude, refresh, part = 0, shelf = 0 } = input
+        if (
+          ![0, 7, 30, 90].includes(days) ||
+          !Array.isArray(exclude) ||
+          ![part, shelf, ...exclude].every(
+            (x) => Number.isSafeInteger(x) && x >= 0,
+          )
+        )
+          throw Error('invalid')
+        const { scan } = await import('./lib/scan.mjs')
+        if (!cache || refresh) cache = scan(options, emit)
+        const report = (await cache)({ days, exclude, part, shelf })
+        report.version = randomBytes(12).toString('hex')
+        if (report.mode === 'demo') {
+          const { examples, catalog } = report.sample
+          report.findings = validate(
+            JSON.stringify({ findings: demoReport(report.sample) }),
+            { examples, catalog },
+          ).findings
+        }
+        current = report
+        emit({ report })
+      } else {
+        if (!current || input.version !== current.version) throw Error('stale')
+        let preview = null
+        if (route !== '/models') {
+          try {
+            preview = prepare(current, input.selection)
+          } catch {
+            throw Error('invalid')
+          }
+        }
+        if (route === '/preview') {
+          emit({ prompt: preview.prompt, digest: hash(preview.prompt) })
+        } else {
+          if (
+            route === '/run' &&
+            (!input.model || input.digest !== hash(preview.prompt))
+          )
+            throw Error('stale')
+          busy = locked = true
+          let finish
+          const finished = new Promise((resolve) => {
+            finish = resolve
+          })
+          active = { controller: ctrl, id: input.task, finished, finish }
+          deadline = setTimeout(
+            () => ctrl.abort(new Error('timeout')),
+            route === '/models' ? 20000 : 180000,
+          )
+          emit({ phase: 'Подключаюсь к OpenCode' })
+          connection = await connect(ctrl.signal, options.env)
+          if (route === '/models') emit({ models: await connection.models() })
+          else {
+            const raw = await connection.generate(
+              input.model,
+              preview.prompt,
+              () => emit({ phase: 'Ожидаю ответ модели' }),
+            )
+            emit({ phase: 'Проверяю выводы и ссылки на примеры' })
+            try {
+              emit(validate(raw, preview.data))
+            } catch {
+              throw Error('schema')
+            }
+          }
+        }
+      }
+    } catch (err) {
+      if (req.url === '/scan') cache = null
+      const code = ctrl.signal.aborted
+        ? 'timeout'
+        : Object.hasOwn(errors, err.message)
+          ? err.message
+          : req.url === '/run'
+            ? 'provider'
+            : req.url === '/models'
+              ? 'offline'
+              : 'invalid'
+      emit({ error: errors[code] })
+    } finally {
+      clearTimeout(deadline)
+      connection?.close()
+      if (locked) {
+        active.finish()
+        active = null
+        busy = false
+      }
+      res.end()
     }
-    res.end()
   })
   server.once('listening', () => {
     timeout = setTimeout(() => server.close(), 1800000).unref()
@@ -80,9 +192,11 @@ export function launch() {
   const value = (key) => args[args.indexOf(key) + 1]
   const mode = args.includes('--demo')
     ? 'demo'
-    : args.includes('--json')
-      ? 'json'
-      : 'local'
+    : args.includes('--example')
+      ? 'example'
+      : args.includes('--json')
+        ? 'json'
+        : 'local'
   const file =
     mode === 'json'
       ? value('--json')

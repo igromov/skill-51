@@ -28,7 +28,7 @@ export async function scan(
   await tick()
   try {
     const rows =
-      mode === 'demo'
+      mode === 'demo' || mode === 'example'
         ? demo()
         : mode === 'json'
           ? fromExport(file)
@@ -56,18 +56,22 @@ export async function scan(
   progress('Сверяю каталог')
   await tick()
   const skills =
-    mode === 'demo' ? demoCatalog : mode === 'json' ? [] : catalog(dirs)
+    mode === 'demo' || mode === 'example'
+      ? demoCatalog
+      : mode === 'json'
+        ? []
+        : catalog(dirs)
   if (mode === 'local' && file)
     stats.notes.push(
       'Внешняя база. Каталоги проектов из её записей не читаются.',
     )
   if (mode === 'json')
     stats.notes.push(
-      'Изолированный экспорт. Каталоги с диска не читаются, поиск по описаниям недоступен.',
+      'В отчёте только данные экспорта. Каталоги скиллов на диске не читались.',
     )
   if (stats.skipped)
     stats.notes.push('Не удалось прочитать диалогов: ' + stats.skipped)
-  progress('Ищу повторы и пропуски')
+  progress('Группирую события и запросы')
   await tick()
   return (filters) => ({ ...analyze(sessions, skills, filters), stats, mode })
 }

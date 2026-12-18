@@ -25,11 +25,18 @@ const files = [
   'lib/history.mjs',
   'lib/scan.mjs',
   'web/app.js',
-  'web/draft.js',
+  'lib/opencode.mjs',
   'web/index.html',
-  'web/match.js',
+  'lib/report.mjs',
   'web/style.css',
 ]
+const previousFiles = files.map((f) =>
+  f === 'lib/opencode.mjs'
+    ? 'web/draft.js'
+    : f === 'lib/report.mjs'
+      ? 'web/match.js'
+      : f,
+)
 const stat = (path) => fs.lstatSync(path, { throwIfNoEntry: false })
 const hash = (text) => createHash('sha256').update(text).digest('hex')
 const fail = (message) => {
@@ -40,9 +47,9 @@ function read(path) {
     fail('Файл отсутствует или заменён ссылкой: ' + path)
   return fs.readFileSync(path, 'utf8').replaceAll('\r\n', '\n')
 }
-function digest(dir) {
+function digest(dir, inventory = files) {
   return hash(
-    JSON.stringify(files.map((file) => [file, read(join(dir, file))])),
+    JSON.stringify(inventory.map((file) => [file, read(join(dir, file))])),
   )
 }
 function verifyInventory(dir, expected) {
@@ -72,7 +79,7 @@ function commandBody(target) {
   const launch =
     'node' + flag + ' ' + shellPath(join(target, 'start.mjs')) + ' --detach'
   return (
-    '---\ndescription: Открыть локальную карту скиллов OpenCode · skill-51\n---\n!\x60' +
+    '---\ndescription: Открыть локальный отчёт OpenCode · skill-51\n---\n!\x60' +
     launch +
     '\x60\nОтветь одной строкой о запуске. Не читай историю, настройки или файлы и не запускай другие инструменты.\n'
   )
@@ -119,6 +126,8 @@ function apply(mode) {
   const exists = !!stat(target)
   const previous = stat(command) ? read(command) : null
   const expected = commandBody(target)
+  const oldShortcut =
+    previous === expected.replace('локальный отчёт', 'локальную карту скиллов')
   const owned = target === managed && exists && !!stat(join(target, receipt))
   const legacy =
     target === managed &&
@@ -126,16 +135,16 @@ function apply(mode) {
     !owned &&
     mode === 'install' &&
     legacyPair(target)
-  if (previous !== null && previous !== expected && !legacy)
+  if (previous !== null && previous !== expected && !legacy && !oldShortcut)
     fail('Команда /51 уже существует или изменена. Оставляю её без изменений.')
   if (mode === '--remove-command') {
-    if (previous === expected) fs.unlinkSync(command)
+    if (previous === expected || oldShortcut) fs.unlinkSync(command)
     return 'Ярлык /51 удалён. Скилл сохранён.'
   }
   if (stat(join(config, 'command', '51.md')))
     fail('Обнаружена другая команда в command/51.md.')
   if (remove && !exists) {
-    if (previous === expected) fs.unlinkSync(command)
+    if (previous === expected || oldShortcut) fs.unlinkSync(command)
     return 'Установка отсутствует.'
   }
   if ((check || shortcut) && !exists) fail('Сначала установите skill-51.')
@@ -144,8 +153,12 @@ function apply(mode) {
   if (owned || legacy) {
     if (stat(target).isSymbolicLink())
       fail('Управляемая папка заменена ссылкой.')
-    verifyInventory(target, legacy ? ['SKILL.md'] : [...files, receipt])
-    if (owned && digest(target) !== read(join(target, receipt)).trim())
+    const inventory = stat(join(target, 'web/match.js')) ? previousFiles : files
+    verifyInventory(target, legacy ? ['SKILL.md'] : [...inventory, receipt])
+    if (
+      owned &&
+      digest(target, inventory) !== read(join(target, receipt)).trim()
+    )
       fail(
         'Установленные файлы изменены вручную. Сохраните изменения отдельно.',
       )
@@ -159,6 +172,9 @@ function apply(mode) {
         'Уже есть другая версия skill-51. Обновите её исходным установщиком.',
       )
   }
+  const outdated = owned && !!stat(join(target, 'web/match.js'))
+  if (outdated && !remove && mode !== 'install')
+    fail('Сначала обновите скилл через установщик.')
   if (check) {
     if (previous !== expected || digest(target) !== digest(source))
       fail('Комплект или /51 отличается от ожидаемой версии.')
@@ -166,7 +182,9 @@ function apply(mode) {
   }
   const replace =
     mode === 'install' &&
-    (!exists || legacy || (owned && digest(source) !== digest(target)))
+    (!exists ||
+      legacy ||
+      (owned && (outdated || digest(source) !== digest(target))))
   if (!remove && !replace && previous === expected)
     return 'Скилл и /51 уже установлены.'
   fs.mkdirSync(config, { recursive: true })
@@ -188,14 +206,14 @@ function apply(mode) {
       fs.mkdirSync(dirname(managed), { recursive: true })
     }
     if (!remove) fs.mkdirSync(dirname(command), { recursive: true })
-    if (previous !== null && (remove || legacy))
+    if (previous !== null && (remove || legacy || oldShortcut))
       fs.renameSync(command, oldCommand)
     if (exists && (remove || replace)) fs.renameSync(managed, backup)
     if (replace) {
       fs.renameSync(next, managed)
       installed = true
     }
-    if (!remove && (previous === null || legacy)) {
+    if (!remove && (previous === null || legacy || oldShortcut)) {
       fs.writeFileSync(command, expected, { flag: 'wx' })
       added = true
     }

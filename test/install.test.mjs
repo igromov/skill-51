@@ -48,13 +48,7 @@ async function demo(folder, env) {
     })
     const url = new URL(data.toString().trim().split('\n').at(-1))
     assert.equal(url.hostname, '127.0.0.1')
-    for (const path of [
-      '/',
-      '/app.js',
-      '/draft.js',
-      '/match.js',
-      '/style.css',
-    ]) {
+    for (const path of ['/', '/app.js', '/style.css']) {
       const r = await fetch(url.origin + path)
       assert.equal(r.status, 200)
       await r.text()

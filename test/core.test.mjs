@@ -13,8 +13,7 @@ import {
 } from '../skills/skill-51/lib/history.mjs'
 import { scan } from '../skills/skill-51/lib/scan.mjs'
 import { analyze } from '../skills/skill-51/lib/analyze.mjs'
-import { match, suggest, compareTerms } from '../skills/skill-51/web/match.js'
-import { markdown, template } from '../skills/skill-51/web/draft.js'
+
 import { serve } from '../skills/skill-51/start.mjs'
 
 const now = Date.now(),
@@ -161,10 +160,9 @@ test('empty, minimal, duplicate phrases, child, time and project exclusions', ()
     other = session('b', user(phrase))
   other.project = 'y'
   assert.equal(analyze([], []).dialogs, 0)
-  assert.equal(analyze([s], []).habits.length, 0)
-  assert.equal(analyze([s, { ...other, child: true }], []).habits.length, 0)
-  assert.equal(analyze([s, other], []).habits[0].target, 'Глобальный AGENTS.md')
-  assert.equal(analyze([s, other], [], { exclude: [1] }).habits.length, 0)
+  assert.equal(analyze([s], []).eligible, 2)
+  assert.equal(analyze([s, { ...other, child: true }], []).requests, 2)
+  assert.equal(analyze([s, other], [], { exclude: [1] }).dialogs, 1)
   assert.equal(
     analyze([s], [], { days: 7, now: now + 8 * 86400000 }).dialogs,
     0,
@@ -174,59 +172,28 @@ test('no guesses from synthetic text, tool outputs or failed attempts', () => {
   const desc = 'Boundary values for negative test cases'
   const msg = user('Подбери граничные значения и негативные тест-кейсы')
   const cat = [{ name: 'qa', desc }]
-  assert.equal(analyze([session('x', msg)], cat).misses.length, 1)
-  assert.equal(
-    analyze(
-      [
-        session('x', msg, {
-          type: 'assistant',
-          time,
-          content: [tool('qa', 'error')],
-        }),
-      ],
-      cat,
-    ).misses.length,
-    0,
+  const result = analyze(
+    [
+      session('x', msg, {
+        type: 'assistant',
+        time,
+        content: [tool('qa', 'error')],
+      }),
+    ],
+    cat,
   )
+  assert.equal(result.misses, undefined)
+  assert.equal(result.habits, undefined)
+  assert.equal(result.skills[0].errors, 1)
   assert.equal(
     analyze([session('x', { type: 'synthetic', text: msg.text, time })], cat)
-      .misses.length,
+      .eligible,
     0,
-  )
-  assert.ok(match('Ревью кода перед релизом', 'code review'))
-  assert.ok(
-    match(
-      'Сверь контракт API со схемой ответа',
-      'API contract response schema',
-    ),
   )
   assert.doesNotMatch(
     scrub('password=hidden\nBearer ABC\nhttps://internal.local\na@example.com'),
     /hidden|ABC|internal|example/,
   )
-})
-test('generic templates and comparison without copying private queries', async () => {
-  for (const text of [
-    'Сверь API со схемой и выпиши ошибки',
-    'Сравни отчёт за май с отчётом за июнь и покажи разницу',
-  ]) {
-    assert.equal(template({ text }), 'Сравнение двух источников')
-    assert.match(markdown({ text }), /Первый источник/)
-    assert.doesNotMatch(markdown({ text }), /макет/)
-  }
-  assert.equal(template({ text: 'Проверь форму заявки' }), 'Проверка')
-  const r = (await scan({ mode: 'demo' }))({})
-  assert.equal(r.habits[0].count, 9)
-  assert.match(markdown(r.habits[0]), /Выпиши расхождения по экранам/)
-  const m = r.misses[0],
-    proposed = suggest(m)
-  assert.ok(!proposed.includes(m.examples[0].prompt))
-  assert.deepEqual(compareTerms('Лимит карты', m.desc, proposed).added, [
-    'лимит',
-  ])
-  assert.deepEqual(compareTerms('Лимит карты', proposed, m.desc).lost, [
-    'лимит',
-  ])
 })
 test('loopback server requires its key, rejects foreign origins and unknown paths', async (t) => {
   const { server, token } = serve({ mode: 'demo' })
@@ -240,6 +207,17 @@ test('loopback server requires its key, rejects foreign origins and unknown path
       body: '{"days":0,"exclude":[]}',
     })
   assert.equal((await post({})).status, 403)
+  for (const path of ['/models', '/run'])
+    assert.equal(
+      (
+        await fetch(url + path, {
+          method: 'POST',
+          headers: { 'X-Key': token },
+          body: '{}',
+        })
+      ).status,
+      403,
+    )
   assert.equal(
     (await post({ 'X-Key': token, Origin: 'https://example.com' })).status,
     403,
@@ -305,5 +283,6 @@ test('10k SQLite sessions with 20k messages', (t) => {
   const result = analyze([...database(file, stats())], [])
   assert.equal(result.dialogs, 10000)
   assert.equal(result.loads, 10000)
-  assert.equal(result.habits[0].count, 10000)
+  assert.equal(result.eligible, 10000)
+  assert.equal(result.sample.examples.length, 48)
 })

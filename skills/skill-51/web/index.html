@@ -1,113 +1,90 @@
 <!doctype html>
 <html lang="ru">
   <head>
-    <meta charset="UTF-8" />
+    <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta
-      name="description"
-      content="Локальная карта загрузок скиллов OpenCode и повторяющихся просьб."
-    />
-    <title>51-й скилл для OpenCode</title>
+    <title>51 · Отчёт OpenCode</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/style.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
     <header>
-      <div class="wrap bar">
-        <div class="brand"><b>/51</b> 51-й скилл</div>
-        <span id="mode"></span> <span class="spacer"></span
-        ><span class="local">Данные остаются на устройстве</span>
-        <button type="button" id="reload" title="Прочитать историю заново">
-          Обновить
-        </button>
+      <div class="wrap row">
+        <div class="brand">
+          <b>51</b>
+          <h1>Отчёт OpenCode</h1>
+        </div>
+        <span id="label">Локально</span>
+        <div class="filters row">
+          <div id="period" aria-label="Период" role="group"></div>
+          <button id="projects">Проекты</button>
+          <button
+            id="refresh"
+            title="Перечитать историю"
+            aria-label="Перечитать историю"
+          >
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path d="M20 10a8.5 8.5 0 1 0-1.6 7M20 4v6h-6" />
+            </svg>
+          </button>
+        </div>
       </div>
     </header>
     <main class="wrap">
-      <section class="top">
-        <div>
-          <h1>Карта скиллов</h1>
-          <div id="coverage"></div>
+      <p id="progress" role="status">Читаю локальную историю…</p>
+      <div id="content" hidden>
+        <div class="coverage row">
+          <div id="stats"></div>
+          <button id="info" class="link">Как считали</button>
         </div>
-        <div class="filters">
-          <div id="period" role="group" aria-label="Период"></div>
-          <button type="button" id="projects" aria-haspopup="dialog">
-            Проекты
-          </button>
-        </div>
-      </section>
-      <noscript
-        >Для чтения локального отчёта включите JavaScript и обновите
-        страницу.</noscript
-      >
-      <div id="progress" hidden role="status">Открываю историю OpenCode…</div>
-      <div id="report" hidden>
-        <div id="note" role="status"></div>
-        <div class="atlas">
-          <section class="night">
-            <div class="maphead">
-              <span id="summary" aria-live="polite"></span
-              ><small id="hint">Размер круга показывает число загрузок</small>
+        <p id="notes" hidden></p>
+        <section id="report" aria-label="Разбор"></section>
+        <section class="inventory">
+          <div class="row heading">
+            <h2>Скиллы <span id="amount"></span></h2>
+            <div class="row tools">
+              <label><input id="unused" type="checkbox" /> Без загрузок</label
+              ><input
+                id="search"
+                type="search"
+                placeholder="Поиск по скиллам"
+                aria-label="Поиск по названию и описанию"
+              />
             </div>
-            <div
-              id="map"
-              role="group"
-              aria-label="Карта загрузок. Для перехода между кругами используйте стрелки"
-            ></div>
-            <div class="legend">
-              <span>До 7 дней</span><span>От 8 до 30 дней</span
-              ><span>Более 30 дней</span><span>Без загрузок</span>
-            </div>
-          </section>
-          <section class="catalog">
-            <input
-              type="search"
-              autocomplete="off"
-              id="search"
-              aria-label="Найти скилл"
-              placeholder="Найти по имени или описанию"
-            />
-            <div class="scroll">
-              <table aria-label="Использование скиллов">
-                <thead>
-                  <tr class="row cap">
-                    <th scope="col">Скилл</th>
-                    <th scope="col">Загрузки</th>
-                    <th scope="col">Чаты</th>
-                    <th scope="col">Последняя</th>
-                  </tr>
-                </thead>
-                <tbody id="rows"></tbody>
-              </table>
-            </div>
-            <div class="pager" hidden>
-              <span id="range" aria-live="polite"></span>
-              <button type="button" id="prev" aria-label="Предыдущие скиллы">
-                Назад
-              </button>
-              <button type="button" id="next" aria-label="Следующие скиллы">
-                Далее
-              </button>
-            </div>
-          </section>
-        </div>
-        <section class="find">
-          <h2>Что можно улучшить</h2>
-          <div class="cards" id="cards"></div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Название</th>
+                <th>Загрузки</th>
+                <th>Диалоги</th>
+                <th class="wide">Ошибки</th>
+                <th>Последняя<span class="wide"> загрузка</span></th>
+                <th aria-label="Открыть"></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <p id="empty" hidden></p>
+          <div id="pager" class="row"></div>
         </section>
-        <details>
-          <summary>Как посчитано и что осталось за рамками</summary>
-          <div id="details"></div>
-        </details>
       </div>
     </main>
-    <dialog aria-labelledby="dialogTitle">
-      <div class="bar">
-        <button type="button" id="back">Назад</button
-        ><span class="spacer"></span
-        ><button type="button" id="close" aria-label="Закрыть">Закрыть</button>
+    <dialog id="modal" aria-labelledby="modalTitle">
+      <div class="row top">
+        <h2 id="modalTitle"></h2>
+        <button id="close" aria-label="Закрыть">×</button>
       </div>
-      <article></article>
+      <div class="body" id="body"></div>
+      <div id="bottom"></div>
     </dialog>
   </body>
 </html>
